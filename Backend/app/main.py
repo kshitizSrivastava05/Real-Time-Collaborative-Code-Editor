@@ -2,6 +2,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
+from app.utils.db import Base , engine1
+from app.rooms.models import Room
+
 
 from app.websockets.server import websocket_server
 from app.rooms.router import room_router
@@ -34,6 +37,8 @@ async def home():
 async def health():
     return {"status": "healthy"}
 
+
+Base.metadata.create_all(engine1)
 
 # Register these routes before the Yjs ASGI mount.
 app.include_router(room_router)

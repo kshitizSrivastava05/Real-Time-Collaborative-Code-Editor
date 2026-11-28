@@ -4,7 +4,7 @@ from datetime import datetime
 
 
 class RoomCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=48)
 
 
 class RoomResponse(BaseModel):

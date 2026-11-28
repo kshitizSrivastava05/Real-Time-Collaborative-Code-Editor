@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 # ORM (Object-Relational Mapping) lets you work with database tables using programming-language objects instead of writing SQL queries directly.
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-from utils.setting import settings
+from app.utils.setting import settings
 
 DATABASE_URL = settings.DB_CONNECTION 
 

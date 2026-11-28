@@ -19,7 +19,7 @@
 
 
 # async def send_email(emails: List[str]):
-#     html = """<p>Hi, Thanks for Registration on my ToDo app . Hope you have good experience with us.</p> """
+#     html = """<p>Hi, Thanks for Registration on Co.lab - a collaborative code editor platform . Hope you have good experience with us.</p> """
 
 #     message = MessageSchema(
 #         subject="Registration Confirmation",

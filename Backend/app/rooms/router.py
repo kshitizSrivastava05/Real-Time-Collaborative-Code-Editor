@@ -1,106 +1,100 @@
-from fastapi import APIRouter, Header, HTTPException, status
-from pydantic import BaseModel, Field
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
 
 from app.rooms import controller
+from app.rooms.dtos import RoomCreate
+from app.utils.helpers import get_guest_id
+from app.utils.db import get_db
+
 
 room_router = APIRouter(prefix="/rooms", tags=["Rooms"])
 
 
-class CreateRoomRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=48)
-
-
-def validate_guest_id(guest_id: str) -> str:
-    value = guest_id.strip()
-    if not 8 <= len(value) <= 128:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid guest profile. Refresh the page and try again.",
-        )
-    return value
-
-
+# Create a new room.
 @room_router.post("/", status_code=status.HTTP_201_CREATED)
-def create_new_room(
-    payload: CreateRoomRequest,
-    guest_id: str = Header(..., alias="X-Guest-ID"),
+def create_room(
+    payload: RoomCreate,
+    guest_id: str = Depends(get_guest_id),
+    db: Session = Depends(get_db)
 ):
-    owner_id = validate_guest_id(guest_id)
-    room = controller.create_room(owner_id=owner_id, name=payload.name)
-    return {"message": "Room created successfully", **room}
+    room = controller.create_room(db, guest_id, payload.name)
+
+    return {
+        "message": "Room created successfully",
+        **room
+    }
 
 
+# Get rooms created by the user.
 @room_router.get("/created")
 def get_created_rooms(
-    guest_id: str = Header(..., alias="X-Guest-ID"),
+    guest_id: str = Depends(get_guest_id),
+    db: Session = Depends(get_db)
 ):
     return {
-        "rooms": controller.list_created_rooms(validate_guest_id(guest_id))
+        "rooms": controller.list_created_rooms(db, guest_id)
     }
 
 
+# Get rooms saved by the user.
 @room_router.get("/saved")
 def get_saved_rooms(
-    guest_id: str = Header(..., alias="X-Guest-ID"),
+    guest_id: str = Depends(get_guest_id),
+    db: Session = Depends(get_db)
 ):
     return {
-        "rooms": controller.list_saved_rooms(validate_guest_id(guest_id))
+        "rooms": controller.list_saved_rooms(db, guest_id)
     }
 
 
+# Join an existing room.
 @room_router.post("/{room_id}/join")
-def join_existing_room(
+def join_room(
     room_id: str,
-    guest_id: str = Header(..., alias="X-Guest-ID"),
+    guest_id: str = Depends(get_guest_id),
+    db: Session = Depends(get_db)
 ):
-    room = controller.join_room(room_id, validate_guest_id(guest_id))
-    if room is None:
-        raise HTTPException(status_code=404, detail="Room not found.")
-    return {"message": "Room joined successfully", **room}
+    room = controller.join_room(db, room_id, guest_id)
 
-
-@room_router.delete("/{room_id}/saved")
-def remove_room_from_saved(
-    room_id: str,
-    guest_id: str = Header(..., alias="X-Guest-ID"),
-):
-    removed = controller.remove_saved_room(
-        room_id, validate_guest_id(guest_id)
-    )
-    if not removed:
-        raise HTTPException(
-            status_code=404,
-            detail="This room is not in your Saved Rooms list.",
-        )
     return {
-        "message": (
-            "Removed from your Saved Rooms list. "
-            "The source room was not deleted."
-        )
+        "message": "Room joined successfully",
+        **room
     }
 
 
-@room_router.get("/{room_id}")
-def get_room(room_id: str):
-    room = controller.get_room(room_id)
-    if room is None:
-        raise HTTPException(status_code=404, detail="Room not found.")
-    return {"message": "Room found", **room}
-
-
-@room_router.delete("/{room_id}")
-def delete_owned_room(
+# Remove a room from Saved Rooms.
+@room_router.delete("/{room_id}/saved")
+def remove_saved_room(
     room_id: str,
-    guest_id: str = Header(..., alias="X-Guest-ID"),
+    guest_id: str = Depends(get_guest_id),
+    db: Session = Depends(get_db)
 ):
-    result = controller.delete_room(
-        room_id, validate_guest_id(guest_id)
-    )
-    if result == "not_found":
-        raise HTTPException(status_code=404, detail="Room not found.")
-    if result == "forbidden":
-        raise HTTPException(
-            status_code=403,
-            detail="Only the room creator can delete this room.",
-        )
-    return {"message": "Room deleted successfully for all members."}
+    controller.remove_saved_room(db, room_id, guest_id)
+
+    return {
+        "message": "Room removed from Saved Rooms."
+    }
+
+
+# Get room details.
+@room_router.get("/{room_id}")
+def get_room(
+    room_id: str,
+    db: Session = Depends(get_db)
+):
+    return controller.get_room(db, room_id)
+
+
+# Delete a room (only its creator can delete it).
+@room_router.delete("/{room_id}")
+def delete_room(
+    room_id: str,
+    guest_id: str = Depends(get_guest_id),
+    db: Session = Depends(get_db)
+):
+    controller.delete_room(db, room_id, guest_id)
+
+    return {
+        "message": "Room deleted successfully."
+    }
