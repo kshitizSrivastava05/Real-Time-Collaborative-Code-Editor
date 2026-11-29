@@ -40,7 +40,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 # Register a new user.
-def register(body: UserSchema, db: Session):
+async def register(body: UserSchema, db: Session):
 
     name = body.name.strip()
     username = body.username.strip().lower()
@@ -116,7 +116,7 @@ def register(body: UserSchema, db: Session):
 def create_access_token(user_id: int) -> str:
 
     expiry_time = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
+        minutes=settings.EXP_TIME
     )
 
     payload = {

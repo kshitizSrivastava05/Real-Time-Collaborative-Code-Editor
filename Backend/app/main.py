@@ -9,7 +9,7 @@ from app.rooms.models import Room
 from app.websockets.server import websocket_server
 from app.rooms.router import room_router
 from app.chat.router import chat_router
-
+from app.user.router import user_routes
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -43,7 +43,7 @@ Base.metadata.create_all(engine1)
 # Register these routes before the Yjs ASGI mount.
 app.include_router(room_router)
 app.include_router(chat_router)
-
+app.include_router(user_routes)
 
 # Only Yjs room connections should reach this mount.
 from app.websockets.room_validation import room_validation_app

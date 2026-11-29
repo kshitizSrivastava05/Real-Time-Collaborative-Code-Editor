@@ -8,8 +8,8 @@ from app.utils.helpers import is_authenticated
 user_routes = APIRouter(prefix="/user")
 
 @user_routes.post("/register", response_model=UserResponseSchema ,status_code=status.HTTP_201_CREATED)
-async def register(body : UserSchema , bg_tasks : BackgroundTasks ,db : Session = Depends(get_db)):
-    return await controller.register(body,bg_tasks ,db)
+async def register(body : UserSchema ,db : Session = Depends(get_db)):
+    return await controller.register(body,db)
 
 
 @user_routes.post("/login",status_code=status.HTTP_200_OK)

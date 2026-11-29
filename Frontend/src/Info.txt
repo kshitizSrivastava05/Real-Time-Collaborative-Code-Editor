@@ -1,0 +1,12 @@
+Responsibilities
+
+File	                         Purpose
+
+AppRoutes.jsx	                 Define all application routes
+AuthContext.jsx	                 Manage authentication state and JWT
+ProtectedRoute.jsx	             Prevent unauthenticated access
+auth.js	                         Signup, login and token verification API calls
+Landing.jsx	                     Public homepage
+SignUp.jsx	                     User registration
+SignIn.jsx	                     User login
+app/App.jsx	                     Your existing workspace, preserved

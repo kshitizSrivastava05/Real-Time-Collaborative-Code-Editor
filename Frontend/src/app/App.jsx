@@ -26,6 +26,8 @@ import {
   Users,
   MessageSquare,
   Send,
+  Moon,
+  Sun,
 } from "lucide-react";
 
 function destroyMonacoBinding(bindingRef) {
@@ -311,6 +313,15 @@ function App() {
   const [actionError, setActionError] = useState("");
   const [copied, setCopied] = useState(false);
   const [activeWorkspace, setActiveWorkspace] = useState("editor");
+  const [editorTheme, setEditorTheme] = useState(() => {
+    try {
+      return localStorage.getItem("colab.editorTheme") === "vs-dark"
+        ? "vs-dark"
+        : "vs";
+    } catch {
+      return "vs";
+    }
+  });
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalInput, setTerminalInput] = useState("");
   const [terminalOutput, setTerminalOutput] = useState("");
@@ -347,6 +358,14 @@ function App() {
   const [editorFocused, setEditorFocused] = useState(false);
 
   const activeFile = files.find((file) => file.id === activeFileId);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("colab.editorTheme", editorTheme);
+    } catch {
+      // The editor theme still works for this session if storage is unavailable.
+    }
+  }, [editorTheme]);
 
   const handleCreateFile = () => {
     const name = newFileName.trim();
@@ -518,7 +537,7 @@ function App() {
 
       await refreshRoomLists();
       notifyRoomListsChanged();
-      window.location.href = `/?room=${encodeURIComponent(data.room_id)}`;
+      window.location.href = `/workspace?room=${encodeURIComponent(data.room_id)}`;
     } catch (error) {
       setActionError(error.message || "Something went wrong.");
       setCreatingRoom(false);
@@ -555,7 +574,7 @@ function App() {
 
       await refreshRoomLists();
       notifyRoomListsChanged();
-      window.location.href = `/?room=${encodeURIComponent(id)}`;
+      window.location.href = `/workspace?room=${encodeURIComponent(id)}`;
     } catch (error) {
       setActionError(error.message || "Unable to join this room.");
       setJoiningRoom(false);
@@ -563,7 +582,7 @@ function App() {
   };
 
   const handleOpenRoom = (room) => {
-    window.location.href = `/?room=${encodeURIComponent(room.room_id)}`;
+    window.location.href = `/workspace?room=${encodeURIComponent(room.room_id)}`;
   };
 
   const handleDeleteOwnedRoom = async (room) => {
@@ -673,7 +692,10 @@ function App() {
   const handleBackHome = () => {
     const socket = chatSocketRef.current;
     if (socket) socket.close(1000, "Leaving room");
-    window.location.href = "/";
+
+    // The public landing page is `/`; the protected room dashboard is `/workspace`.
+    // Keep the user inside the authenticated app when leaving an individual room.
+    window.location.href = "/workspace";
   };
 
   const handleCopyLink = async () => {
@@ -1411,30 +1433,44 @@ function App() {
 
   if (!roomId) {
     return (
-      <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-6">
+      <main className="min-h-screen bg-[#F1EFE7] px-4 py-6 text-[#18191F] sm:px-6 sm:py-8">
         <div className="mx-auto max-w-5xl">
-          <header className="flex items-center justify-between border-b border-slate-200 pb-4">
-            <a href="/" className="flex items-center gap-2 font-semibold">
-              <Code2 size={22} />
-              <span className="text-xl">co.lab</span>
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6D4CA] pb-4">
+            <a href="/" className="inline-flex items-center gap-2 text-[#18191F] no-underline">
+              <Code2 size={22} className="text-[#3547D0]" />
+              <span className="text-xl font-extrabold tracking-[-1.5px]">co.lab</span>
+              <span className="mb-[-7px] h-2 w-2 bg-[#3547D0]" />
             </a>
-            <span className="text-sm text-slate-500">Collaborative workspace</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[1.2px] text-[#777870]">
+              Collaborative workspace
+            </span>
           </header>
 
-          <section className="py-8">
-            <h1 className="text-2xl font-semibold tracking-tight">
+          <section className="py-8 sm:py-10">
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-[2px] text-[#3547D0]">
+              Your space / 001
+            </p>
+            <h1 className="text-3xl font-extrabold tracking-[-1.8px] sm:text-4xl">
               Workspace
             </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Create a room or join an existing one using its ID.
+            <p className="mt-2 max-w-xl text-sm leading-6 text-[#777870]">
+              Create a room or join an existing one using its ID. Your rooms and collaborations are collected here.
             </p>
 
             <div className="mt-6 grid gap-4 md:grid-cols-2">
               <form
                 onSubmit={handleCreateRoom}
-                className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
+                className="space-y-3 border border-[#D6D4CA] bg-white p-5 shadow-[4px_4px_0_rgba(24,25,31,0.04)]"
               >
-                <h2 className="font-medium">Create a room</h2>
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center bg-[#E8EAFE] text-[#3547D0]">
+                    <Plus size={16} />
+                  </span>
+                  <h2 className="font-semibold tracking-tight">Create a room</h2>
+                </div>
+                <p className="text-xs leading-5 text-[#777870]">
+                  Start a fresh collaborative coding session.
+                </p>
                 <input
                   type="text"
                   value={newRoomName}
@@ -1444,23 +1480,31 @@ function App() {
                   }}
                   maxLength={48}
                   placeholder="Room name"
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
+                  className="w-full rounded-none border border-[#D6D4CA] bg-[#FCFCFA] px-3 py-2.5 text-sm text-[#18191F] outline-none placeholder:text-[#A5A69F] focus:border-[#3547D0] focus:ring-2 focus:ring-[#3547D0]/10"
                 />
                 <button
                   type="submit"
                   disabled={creatingRoom}
-                  className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-2 border border-[#3547D0] bg-[#3547D0] px-4 py-2.5 text-xs font-bold tracking-wide text-white transition hover:-translate-y-0.5 hover:bg-[#2636AD] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Plus size={16} />
+                  <Plus size={15} />
                   {creatingRoom ? "Creating..." : "Create room"}
                 </button>
               </form>
 
               <form
                 onSubmit={handleJoinRoom}
-                className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
+                className="space-y-3 border border-[#D6D4CA] bg-white p-5 shadow-[4px_4px_0_rgba(24,25,31,0.04)]"
               >
-                <h2 className="font-medium">Join a room</h2>
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center bg-[#EEF2D8] text-[#58651F]">
+                    <Users size={16} />
+                  </span>
+                  <h2 className="font-semibold tracking-tight">Join a room</h2>
+                </div>
+                <p className="text-xs leading-5 text-[#777870]">
+                  Enter a room ID shared by a teammate.
+                </p>
                 <input
                   type="text"
                   value={joinRoomId}
@@ -1469,12 +1513,12 @@ function App() {
                     setActionError("");
                   }}
                   placeholder="Enter room ID"
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
+                  className="w-full rounded-none border border-[#D6D4CA] bg-[#FCFCFA] px-3 py-2.5 text-sm text-[#18191F] outline-none placeholder:text-[#A5A69F] focus:border-[#3547D0] focus:ring-2 focus:ring-[#3547D0]/10"
                 />
                 <button
                   type="submit"
                   disabled={joiningRoom}
-                  className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="border border-[#D6D4CA] bg-white px-4 py-2.5 text-xs font-bold tracking-wide text-[#18191F] transition hover:border-[#3547D0] hover:text-[#3547D0] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {joiningRoom ? "Joining..." : "Join room"}
                 </button>
@@ -1482,51 +1526,52 @@ function App() {
             </div>
 
             {actionError && (
-              <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <p className="mt-4 border border-[#E8B9B2] bg-[#FCEDEA] px-3 py-2.5 text-sm text-[#A33B31]">
                 {actionError}
               </p>
             )}
           </section>
 
-          <section className="border-t border-slate-200 pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section className="border-t border-[#D6D4CA] pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-semibold">Your Rooms</h2>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-[1.5px] text-[#3547D0]">Owned by you</p>
+                <h2 className="text-lg font-bold tracking-tight">Your Rooms</h2>
+                <p className="mt-1 text-xs text-[#777870]">
                   Rooms you created. You are the owner and can delete the source room.
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                <span className="border border-[#D6D4CA] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#656674]">
                   {createdRooms.length} created
                 </span>
-                <span className="text-[11px] text-emerald-700">Live updates</span>
+                <span className="text-[11px] font-semibold text-[#66752A]">Live updates</span>
               </div>
             </div>
 
             {roomsLoading ? (
-              <p className="mt-4 rounded-md border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              <p className="mt-4 border border-[#D6D4CA] bg-white p-4 text-sm text-[#777870]">
                 Loading your rooms...
               </p>
             ) : createdRooms.length === 0 ? (
-              <p className="mt-4 rounded-md border border-dashed border-slate-300 p-5 text-sm text-slate-500">
+              <p className="mt-4 border border-dashed border-[#C8C5B9] p-5 text-sm text-[#777870]">
                 You haven't created any rooms yet. Create a room above to see it here.
               </p>
             ) : (
-              <div className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+              <div className="mt-3 divide-y divide-[#E6E4DB] border border-[#D6D4CA] bg-white">
                 {createdRooms.map((room) => (
                   <div
                     key={room.room_id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium">{room.name}</p>
-                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700">
+                        <p className="truncate text-sm font-semibold">{room.name}</p>
+                        <span className="bg-[#E8EAFE] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#3547D0]">
                           Owner
                         </span>
                       </div>
-                      <p className="mt-1 truncate font-mono text-xs text-slate-500">
+                      <p className="mt-1 truncate font-mono text-xs text-[#777870]">
                         {room.room_id}
                         <span className="ml-2 font-sans">
                           · {room.member_count ?? 1} members
@@ -1537,7 +1582,7 @@ function App() {
                       <button
                         type="button"
                         onClick={() => handleOpenRoom(room)}
-                        className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                        className="border border-[#3547D0] bg-[#3547D0] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#2636AD]"
                       >
                         Open
                       </button>
@@ -1546,7 +1591,7 @@ function App() {
                         onClick={() => handleDeleteOwnedRoom(room)}
                         disabled={roomActionLoading === room.room_id}
                         title="Permanently delete this room for everyone"
-                        className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                        className="border border-[#E8B9B2] px-3 py-1.5 text-xs font-semibold text-[#A33B31] transition hover:bg-[#FCEDEA] disabled:opacity-50"
                       >
                         {roomActionLoading === room.room_id ? "Deleting..." : "Delete room"}
                       </button>
@@ -1556,55 +1601,56 @@ function App() {
               </div>
             )}
 
-            <div className="mt-2 rounded-md bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-800">
+            <div className="mt-2 border border-[#D6D4CA] bg-[#E8EAFE]/70 px-3 py-2.5 text-xs leading-5 text-[#3547D0]">
               <strong>Delete room:</strong> permanently removes the source room. Other members will no longer be able to access it.
             </div>
           </section>
 
-          <section className="mt-8 border-t border-slate-200 pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section className="mt-8 border-t border-[#D6D4CA] pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-semibold">Saved Rooms</h2>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-[1.5px] text-[#66752A]">Shared with you</p>
+                <h2 className="text-lg font-bold tracking-tight">Saved Rooms</h2>
+                <p className="mt-1 text-xs text-[#777870]">
                   Rooms you joined using a room ID or invite.
                   {roomsLastUpdated && (
-                    <span className="ml-2 text-emerald-700">
+                    <span className="ml-2 text-[#66752A]">
                       Updated {roomsLastUpdated.toLocaleTimeString()}
                     </span>
                   )}
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                <span className="border border-[#D6D4CA] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#656674]">
                   {savedRooms.length} saved
                 </span>
-                <span className="text-[11px] text-emerald-700">Live updates</span>
+                <span className="text-[11px] font-semibold text-[#66752A]">Live updates</span>
               </div>
             </div>
 
             {roomsLoading ? (
-              <p className="mt-4 rounded-md border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              <p className="mt-4 border border-[#D6D4CA] bg-white p-4 text-sm text-[#777870]">
                 Loading saved rooms...
               </p>
             ) : savedRooms.length === 0 ? (
-              <p className="mt-4 rounded-md border border-dashed border-slate-300 p-5 text-sm text-slate-500">
+              <p className="mt-4 border border-dashed border-[#C8C5B9] p-5 text-sm text-[#777870]">
                 No saved rooms yet. Join someone else's room and it will appear here.
               </p>
             ) : (
-              <div className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+              <div className="mt-3 divide-y divide-[#E6E4DB] border border-[#D6D4CA] bg-white">
                 {savedRooms.map((room) => (
                   <div
                     key={room.room_id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium">{room.name}</p>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                        <p className="truncate text-sm font-semibold">{room.name}</p>
+                        <span className="bg-[#F1EFE7] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#656674]">
                           Joined
                         </span>
                       </div>
-                      <p className="mt-1 truncate font-mono text-xs text-slate-500">
+                      <p className="mt-1 truncate font-mono text-xs text-[#777870]">
                         {room.room_id}
                         <span className="ml-2 font-sans">
                           · {room.member_count ?? 1} members
@@ -1615,7 +1661,7 @@ function App() {
                       <button
                         type="button"
                         onClick={() => handleOpenRoom(room)}
-                        className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                        className="border border-[#3547D0] bg-[#3547D0] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#2636AD]"
                       >
                         Open
                       </button>
@@ -1624,7 +1670,7 @@ function App() {
                         onClick={() => handleRemoveSavedRoom(room)}
                         disabled={roomActionLoading === room.room_id}
                         title="Remove only from your Saved Rooms list"
-                        className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        className="border border-[#D6D4CA] px-3 py-1.5 text-xs font-semibold text-[#656674] transition hover:border-[#3547D0] hover:text-[#3547D0] disabled:opacity-50"
                       >
                         {roomActionLoading === room.room_id ? "Removing..." : "Remove"}
                       </button>
@@ -1634,7 +1680,7 @@ function App() {
               </div>
             )}
 
-            <div className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+            <div className="mt-2 border border-[#D6D4CA] bg-[#F7F6F0] px-3 py-2.5 text-xs leading-5 text-[#656674]">
               <strong>Remove from Saved Rooms:</strong> only removes the room from your list. It does not delete the source room or remove other members.
             </div>
           </section>
@@ -1645,7 +1691,7 @@ function App() {
 
   if (isValidating) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+      <div className="flex min-h-screen items-center justify-center bg-[#F1EFE7] text-sm text-[#656674]">
         Validating room...
       </div>
     );
@@ -1653,15 +1699,15 @@ function App() {
 
   if (!roomValid) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-5">
+      <div className="flex min-h-screen items-center justify-center bg-[#F1EFE7] px-4">
+        <div className="w-full max-w-sm rounded-lg border border-[#D6D4CA] bg-white p-5">
           <h2 className="font-semibold">Room not found</h2>
-          <p className="mt-2 text-sm text-slate-600">
+          <p className="mt-2 text-sm text-[#656674]">
             {actionError || "This room does not exist or is no longer available."}
           </p>
           <button
             onClick={handleBackHome}
-            className="mt-4 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+            className="mt-4 rounded-md bg-[#3547D0] px-4 py-2 text-sm font-medium text-white hover:bg-[#2636AD]"
           >
             Back to rooms
           </button>
@@ -1687,12 +1733,12 @@ function App() {
         ${buildRemoteCursorStyles(participants)}
       `}</style>
 
-      <main className="flex h-screen flex-col bg-slate-100 p-2 text-slate-900 sm:p-3">
-      <header className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2">
+      <main className="flex h-screen flex-col bg-[#F1EFE7] p-2 text-[#18191F] sm:p-3">
+      <header className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-[#D6D4CA] bg-white px-3 py-2">
         <div className="flex items-center gap-3">
           <button
             onClick={handleBackHome}
-            className="rounded-md p-2 text-slate-600 hover:bg-slate-100"
+            className="rounded-md p-2 text-[#656674] hover:bg-[#EAE8F0]"
             aria-label="Back to rooms"
           >
             <ArrowLeft size={17} />
@@ -1704,7 +1750,7 @@ function App() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-md bg-slate-100 px-3 py-2 font-mono">
+          <span className="rounded-md bg-[#F1EFE7] px-3 py-2 font-mono">
             {roomId}
           </span>
 
@@ -1725,18 +1771,18 @@ function App() {
                 </span>
               ))}
               {participants.length > 4 && (
-                <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-slate-600 text-[10px] font-semibold text-white">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-[#7770A6] text-[10px] font-semibold text-white">
                   +{participants.length - 4}
                 </span>
               )}
             </div>
-            <span className="flex items-center gap-1 text-xs text-slate-600">
+            <span className="flex items-center gap-1 text-xs text-[#656674]">
               <Users size={14} />
               {participants.length} online
             </span>
           </div>
 
-          <span className="flex items-center gap-2 rounded-md px-2 py-2 text-slate-600">
+          <span className="flex items-center gap-2 rounded-md px-2 py-2 text-[#656674]">
             <Circle
               size={8}
               fill={connectionStatus === "Connected" ? "#16A34A" : "#D97706"}
@@ -1749,8 +1795,8 @@ function App() {
             onClick={() => setChatOpen((open) => !open)}
             className={`flex items-center gap-1.5 rounded-md border px-3 py-2 ${
               chatOpen
-                ? "border-slate-800 bg-slate-900 text-white"
-                : "border-slate-300 text-slate-700 hover:bg-slate-50"
+                ? "border-[#3547D0] bg-[#3547D0] text-white"
+                : "border-[#D6D4CA] text-[#4A4B58] hover:bg-[#F7F6F0]"
             }`}
             aria-pressed={chatOpen}
           >
@@ -1759,7 +1805,7 @@ function App() {
           </button>
           <button
             onClick={handleCopyLink}
-            className="flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 hover:bg-slate-50"
+            className="flex items-center gap-1 rounded-md border border-[#D6D4CA] px-3 py-2 hover:bg-[#F7F6F0]"
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
             {copied ? "Copied" : "Copy ID"}
@@ -1767,17 +1813,17 @@ function App() {
         </div>
       </header>
 
-      <section className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-slate-200 bg-white">
-        <aside className="hidden w-56 shrink-0 flex-col border-r border-slate-200 bg-slate-50 md:flex">
-          <section className="flex min-h-0 flex-1 flex-col border-b border-slate-200">
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-3 py-3">
-              <span className="text-xs font-semibold text-slate-600">PROJECT FILES</span>
+      <section className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-[#D6D4CA] bg-white">
+        <aside className="hidden w-56 shrink-0 flex-col border-r border-[#D6D4CA] bg-[#F1EFE7] md:flex">
+          <section className="flex min-h-0 flex-1 flex-col border-b border-[#D6D4CA]">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#D6D4CA] px-3 py-3">
+              <span className="text-xs font-semibold text-[#656674]">PROJECT FILES</span>
               <button
                 onClick={() => {
                   setShowFileInput(true);
                   setActionError("");
                 }}
-                className="rounded p-1 text-slate-600 hover:bg-slate-200"
+                className="rounded p-1 text-[#656674] hover:bg-[#E1E2EE]"
                 title="Create file"
               >
                 <PlusSquare size={16} />
@@ -1802,12 +1848,12 @@ function App() {
                       setActionError("");
                     }}
                     placeholder="File name, e.g. main.py"
-                    className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-xs outline-none focus:border-slate-500"
+                    className="w-full rounded-md border border-[#D6D4CA] bg-white px-2 py-2 text-xs outline-none focus:border-[#3547D0]"
                   />
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
+                      className="rounded-md bg-[#3547D0] px-3 py-1.5 text-xs font-medium text-white"
                     >
                       Create
                     </button>
@@ -1818,7 +1864,7 @@ function App() {
                         setNewFileName("");
                         setActionError("");
                       }}
-                      className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                      className="rounded-md border border-[#D6D4CA] px-3 py-1.5 text-xs"
                     >
                       Cancel
                     </button>
@@ -1828,7 +1874,7 @@ function App() {
 
               <div
                 className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1"
-                style={{ scrollbarWidth: "thin", scrollbarColor: "#94A3B8 #F1F5F9" }}
+                style={{ scrollbarWidth: "thin", scrollbarColor: "#A6A4B2 #F1EFE7" }}
               >
                 {files.map((file) => (
                   <div
@@ -1839,8 +1885,8 @@ function App() {
                   }}
                     className={`group flex cursor-pointer items-center justify-between rounded-md px-2 py-2 text-sm ${
                       activeFileId === file.id
-                        ? "bg-slate-200 text-slate-900"
-                        : "text-slate-600 hover:bg-slate-100"
+                        ? "bg-[#E7E8F3] text-[#18191F]"
+                        : "text-[#656674] hover:bg-[#EAE8F0]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">
@@ -1853,7 +1899,7 @@ function App() {
                           event.stopPropagation();
                           handleDeleteFile(file.id);
                         }}
-                        className="hidden rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-700 group-hover:block"
+                        className="hidden rounded p-1 text-[#777985] hover:bg-red-100 hover:text-red-700 group-hover:block"
                         title="Delete file"
                       >
                         <Trash2 size={13} />
@@ -1862,7 +1908,7 @@ function App() {
                   </div>
                 ))}
                 {files.length === 0 && (
-                  <p className="px-2 py-3 text-xs text-slate-400">
+                  <p className="px-2 py-3 text-xs text-[#9395A0]">
                     No project files yet.
                   </p>
                 )}
@@ -1871,22 +1917,22 @@ function App() {
           </section>
 
           <section className="flex min-h-0 flex-1 flex-col">
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-3 py-3">
-              <span className="text-xs font-semibold text-slate-600">PARTICIPANTS</span>
-              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#D6D4CA] px-3 py-3">
+              <span className="text-xs font-semibold text-[#656674]">PARTICIPANTS</span>
+              <span className="rounded-full bg-[#EEF2D8] px-2.5 py-1 text-[11px] font-semibold text-[#58672D]">
                 {participants.length} online
               </span>
             </div>
 
             <div
               className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2 pr-1"
-              style={{ scrollbarWidth: "thin", scrollbarColor: "#94A3B8 #F1F5F9" }}
+              style={{ scrollbarWidth: "thin", scrollbarColor: "#A6A4B2 #F1EFE7" }}
             >
               {participants.map((participant) => (
                 <div
                   key={participant.clientId}
                   title={`${participant.name}: ${participant.activityLabel}`}
-                  className="flex min-w-0 items-center gap-2 rounded-md px-2 py-2 hover:bg-slate-100"
+                  className="flex min-w-0 items-center gap-2 rounded-md px-2 py-2 hover:bg-[#EAE8F0]"
                 >
                   <span
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
@@ -1898,24 +1944,24 @@ function App() {
                     ).slice(0, 1).toUpperCase()}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-semibold text-slate-800">
+                    <span className="truncate text-sm font-semibold text-[#262733]">
                       {participant.id === guestIdentityRef.current?.id
                         ? "You"
                         : participant.name}
                     </span>
-                    <span className="truncate text-xs text-slate-500">
+                    <span className="truncate text-xs text-[#777985]">
                       {participant.activityLabel}
                     </span>
                   </span>
                   <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#EEF2D8]0"
                     title="Online"
                   />
                 </div>
               ))}
 
               {participants.length === 0 && (
-                <p className="px-2 py-3 text-xs text-slate-400">
+                <p className="px-2 py-3 text-xs text-[#9395A0]">
                   Waiting for participants...
                 </p>
               )}
@@ -1924,14 +1970,14 @@ function App() {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-2">
+          <div className="flex shrink-0 items-center justify-between border-b border-[#D6D4CA] bg-white px-2">
             <div className="flex items-center gap-1 py-1">
               <button
                 onClick={() => { setEditorFocused(false); setActiveWorkspace("editor"); }}
                 className={`flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium ${
                   activeWorkspace === "editor"
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-600 hover:bg-slate-100"
+                    ? "bg-[#3547D0] text-white"
+                    : "text-[#656674] hover:bg-[#EAE8F0]"
                 }`}
               >
                 <Code2 size={14} />
@@ -1941,8 +1987,8 @@ function App() {
                 onClick={() => { setEditorFocused(false); setActiveWorkspace("whiteboard"); }}
                 className={`flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium ${
                   activeWorkspace === "whiteboard"
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-600 hover:bg-slate-100"
+                    ? "bg-[#3547D0] text-white"
+                    : "text-[#656674] hover:bg-[#EAE8F0]"
                 }`}
               >
                 <Shapes size={14} />
@@ -1951,13 +1997,32 @@ function App() {
             </div>
 
             <div className="flex min-w-0 items-center gap-2">
-              <span className="hidden truncate px-2 text-xs text-slate-500 sm:block">
+              <span className="hidden truncate px-2 text-xs text-[#777985] sm:block">
                 {activeWorkspace === "editor"
                   ? `${activeFile?.name || "Main.java"} · ${getLanguageLabel(activeFile?.language)}`
                   : "Shared canvas"}
               </span>
               {activeWorkspace === "editor" && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditorTheme((currentTheme) =>
+                        currentTheme === "vs-dark" ? "vs" : "vs-dark"
+                      )
+                    }
+                    title={`Switch to ${editorTheme === "vs-dark" ? "light" : "dark"} editor theme`}
+                    aria-label={`Switch to ${editorTheme === "vs-dark" ? "light" : "dark"} editor theme`}
+                    className={`flex items-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-medium ${
+                      editorTheme === "vs-dark"
+                        ? "border-[#3547D0] bg-[#E8EAFE] text-[#3547D0]"
+                        : "border-[#D6D4CA] text-[#656674] hover:bg-[#F7F6F0]"
+                    }`}
+                  >
+                    {editorTheme === "vs-dark" ? <Sun size={14} /> : <Moon size={14} />}
+                    {editorTheme === "vs-dark" ? "Light" : "Dark"}
+                  </button>
+
                   <button
                     onClick={() => {
                       if (terminalOpen) {
@@ -1968,8 +2033,8 @@ function App() {
                     }}
                     className={`flex items-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-medium ${
                       terminalOpen
-                        ? "border-slate-400 bg-slate-100 text-slate-900"
-                        : "border-slate-300 text-slate-600 hover:bg-slate-50"
+                        ? "border-[#A6A9BA] bg-[#F1EFE7] text-[#18191F]"
+                        : "border-[#D6D4CA] text-[#656674] hover:bg-[#F7F6F0]"
                     }`}
                   >
                     <TerminalSquare size={14} />
@@ -1978,7 +2043,7 @@ function App() {
                   <button
                     onClick={handleRunCode}
                     disabled={isRunning || !editorReady || !activeFile}
-                    className="flex items-center gap-1.5 rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-md bg-[#3547D0] px-3 py-2 text-xs font-semibold text-white hover:bg-[#2636AD] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isRunning ? (
                       <LoaderCircle size={14} className="animate-spin" />
@@ -2002,7 +2067,7 @@ function App() {
                 height="100%"
                 defaultLanguage="java"
                 defaultValue=""
-                theme="vs-dark"
+                theme={editorTheme}
                 onMount={handleEditorMount}
                 options={{
                   minimap: { enabled: false },
@@ -2018,24 +2083,30 @@ function App() {
                 }}
               />
             </div>
-            <div className="flex shrink-0 justify-between border-t border-slate-700 bg-[#1E1E1E] px-3 py-1.5 text-xs text-slate-400">
+            <div
+              className={`flex shrink-0 justify-between border-t px-3 py-1.5 text-xs ${
+                editorTheme === "vs-dark"
+                  ? "border-[#414252] bg-[#252633] text-[#9395A0]"
+                  : "border-[#D6D4CA] bg-[#F1EFE7] text-[#777870]"
+              }`}
+            >
               <span>{getLanguageLabel(activeFile?.language)}</span>
               <span>UTF-8 · LF</span>
             </div>
 
             {terminalOpen && (
-              <section className="flex h-64 shrink-0 flex-col border-t border-slate-300 bg-[#0C0C0C]">
-                <div className="flex shrink-0 items-center justify-between border-b border-[#303030] bg-[#181818] px-3 py-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-300">
+              <section className="flex h-64 shrink-0 flex-col border-t border-[#D6D4CA] bg-[#18191F]">
+                <div className="flex shrink-0 items-center justify-between border-b border-[#414252] bg-[#252633] px-3 py-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-[#B7BAC7]">
                     <TerminalSquare size={14} />
                     TERMINAL
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                         executionStatus === "running"
-                          ? "bg-emerald-950 text-emerald-400"
+                          ? "bg-emerald-950 text-[#D9F36A]"
                           : executionStatus === "error"
                             ? "bg-red-950 text-red-400"
-                            : "bg-slate-800 text-slate-400"
+                            : "bg-slate-800 text-[#9395A0]"
                       }`}
                     >
                       {executionStatus === "running"
@@ -2047,7 +2118,7 @@ function App() {
                     <button
                       type="button"
                       onClick={() => setTerminalOutput("")}
-                      className="text-xs text-slate-400 hover:text-white"
+                      className="text-xs text-[#9395A0] hover:text-white"
                     >
                       Clear
                     </button>
@@ -2066,7 +2137,7 @@ function App() {
                     <button
                       type="button"
                       onClick={handleTerminalClose}
-                      className="rounded p-1 text-slate-400 hover:bg-[#303030] hover:text-white"
+                      className="rounded p-1 text-[#9395A0] hover:bg-[#414252] hover:text-white"
                       aria-label="Close terminal"
                     >
                       <X size={14} />
@@ -2076,11 +2147,11 @@ function App() {
 
                 <div
                   ref={terminalOutputRef}
-                  className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[13px] leading-5 text-[#D4D4D4]"
+                  className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[13px] leading-5 text-[#E9E9EF]"
                   style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
                 >
                   {terminalOutput || (
-                    <span className="text-slate-500">
+                    <span className="text-[#777985]">
                       Press Run to start the program. Program output and errors will appear here.
                     </span>
                   )}
@@ -2097,9 +2168,9 @@ function App() {
                       });
                     }
                   }}
-                  className="flex shrink-0 items-center gap-2 border-t border-[#303030] px-3 py-2 font-mono"
+                  className="flex shrink-0 items-center gap-2 border-t border-[#414252] px-3 py-2 font-mono"
                 >
-                  <span className="select-none text-emerald-400">&gt;</span>
+                  <span className="select-none text-[#D9F36A]">&gt;</span>
                   <input
                     ref={terminalInputRef}
                     type="text"
@@ -2114,7 +2185,7 @@ function App() {
                     }
                     autoComplete="off"
                     spellCheck={false}
-                    className="min-w-0 flex-1 bg-transparent text-[13px] text-[#D4D4D4] outline-none placeholder:text-slate-600 disabled:cursor-not-allowed"
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-[#E9E9EF] outline-none placeholder:text-[#888A99] disabled:cursor-not-allowed"
                   />
                 </form>
               </section>
@@ -2126,7 +2197,7 @@ function App() {
               {yjsReady && ydocRef.current ? (
                 <SyncedWhiteboard key={roomId} ydoc={ydocRef.current} />
               ) : (
-                <div className="flex h-full items-center justify-center text-sm text-slate-500">
+                <div className="flex h-full items-center justify-center text-sm text-[#777985]">
                   Connecting whiteboard...
                 </div>
               )}
@@ -2135,15 +2206,15 @@ function App() {
         </div>
 
         {chatOpen && (
-          <aside className="flex w-full max-w-sm shrink-0 flex-col border-l border-slate-200 bg-white sm:w-80">
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-3 py-3">
+          <aside className="flex w-full max-w-sm shrink-0 flex-col border-l border-[#D6D4CA] bg-white sm:w-80">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#D6D4CA] px-3 py-3">
               <div className="flex items-center gap-2">
-                <MessageSquare size={16} className="text-slate-700" />
+                <MessageSquare size={16} className="text-[#4A4B58]" />
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-800">
+                  <h2 className="text-sm font-semibold text-[#262733]">
                     Room Chat
                   </h2>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-[#777985]">
                     Messages are visible to room members
                   </p>
                 </div>
@@ -2152,7 +2223,7 @@ function App() {
                 <span
                   className={`h-2 w-2 rounded-full ${
                     chatStatus === "connected"
-                      ? "bg-emerald-500"
+                      ? "bg-[#EEF2D8]0"
                       : chatStatus === "connecting"
                         ? "bg-amber-500"
                         : "bg-red-500"
@@ -2162,7 +2233,7 @@ function App() {
                 <button
                   type="button"
                   onClick={() => setChatOpen(false)}
-                  className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                  className="rounded p-1 text-[#777985] hover:bg-[#EAE8F0]"
                   aria-label="Close room chat"
                 >
                   <X size={15} />
@@ -2170,9 +2241,9 @@ function App() {
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 px-3 py-3">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-[#F1EFE7] px-3 py-3">
               {chatStatus === "connecting" && (
-                <p className="mb-3 text-center text-xs text-slate-500">
+                <p className="mb-3 text-center text-xs text-[#777985]">
                   Connecting to room chat...
                 </p>
               )}
@@ -2192,11 +2263,11 @@ function App() {
 
               {chatMessages.length === 0 && chatStatus === "connected" && (
                 <div className="flex h-full min-h-40 flex-col items-center justify-center text-center">
-                  <MessageSquare size={26} className="text-slate-300" />
-                  <p className="mt-2 text-sm font-medium text-slate-600">
+                  <MessageSquare size={26} className="text-[#B7BAC7]" />
+                  <p className="mt-2 text-sm font-medium text-[#656674]">
                     No messages yet
                   </p>
-                  <p className="mt-1 max-w-52 text-xs text-slate-400">
+                  <p className="mt-1 max-w-52 text-xs text-[#9395A0]">
                     Start a conversation with everyone in this room.
                   </p>
                 </div>
@@ -2231,8 +2302,8 @@ function App() {
                         <div
                           className={`min-w-0 rounded-2xl px-3 py-2 shadow-sm ${
                             isOwnMessage
-                              ? "rounded-br-sm bg-emerald-100 text-slate-800"
-                              : "rounded-bl-sm border border-slate-200 bg-white text-slate-800"
+                              ? "rounded-br-sm bg-[#E7E9FF] text-[#252B61]"
+                              : "rounded-bl-sm border border-[#D6D4CA] bg-white text-[#262733]"
                           }`}
                         >
                           {!isOwnMessage && (
@@ -2250,7 +2321,7 @@ function App() {
 
                           <div
                             className={`mt-1 text-right text-[10px] ${
-                              isOwnMessage ? "text-slate-500" : "text-slate-400"
+                              isOwnMessage ? "text-[#777985]" : "text-[#9395A0]"
                             }`}
                           >
                             {message.created_at
@@ -2271,9 +2342,9 @@ function App() {
 
             <form
               onSubmit={handleSendChatMessage}
-              className="shrink-0 border-t border-slate-200 bg-white p-3"
+              className="shrink-0 border-t border-[#D6D4CA] bg-white p-3"
             >
-              <div className="rounded-lg border border-slate-300 bg-white p-2 focus-within:border-slate-500 focus-within:ring-1 focus-within:ring-slate-300">
+              <div className="rounded-lg border border-[#D6D4CA] bg-white p-2 focus-within:border-[#3547D0] focus-within:ring-1 focus-within:ring-[#AEB6F3]">
                 <textarea
                   ref={chatInputRef}
                   rows={2}
@@ -2287,10 +2358,10 @@ function App() {
                       ? "Message everyone in this room..."
                       : "Connect to chat to send a message..."
                   }
-                  className="w-full resize-none bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed"
+                  className="w-full resize-none bg-transparent text-sm text-[#262733] outline-none placeholder:text-[#9395A0] disabled:cursor-not-allowed"
                 />
                 <div className="flex items-center justify-between pt-1">
-                  <span className="text-[10px] text-slate-400">
+                  <span className="text-[10px] text-[#9395A0]">
                     Enter to send · Shift + Enter for a new line
                   </span>
                   <button
@@ -2298,7 +2369,7 @@ function App() {
                     disabled={
                       chatStatus !== "connected" || !chatDraft.trim()
                     }
-                    className="flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex items-center gap-1.5 rounded-md bg-[#3547D0] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#2636AD] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Send size={12} />
                     Send
