@@ -1,7 +1,9 @@
-
 import { Link } from "react-router";
+import { useAuth } from "../context/AuthContext.jsx";
 
 function Landing() {
+  const { isAuthenticated, loading } = useAuth();
+
   function handleCardMove(event) {
     // Apply tilt only when using a mouse.
     if (event.pointerType !== "mouse") return;
@@ -45,12 +47,22 @@ function Landing() {
           co.lab
         </Link>
 
-        <div className="nav-links">
-          <Link to="/signin">Sign In</Link>
-          <Link to="/signup" className="signup-link">
-            Get Started
-          </Link>
-        </div>
+        {!loading && (
+          <div className="nav-links">
+            {isAuthenticated ? (
+              <Link to="/workspace" className="signup-link">
+                Go To Dashboard
+              </Link>
+            ) : (
+              <>
+                <Link to="/signin">Sign In</Link>
+                <Link to="/signup" className="signup-link">
+                  Get Started
+                </Link>
+              </>
+            )}
+          </div>
+        )}
       </nav>
 
       <section className="landing-hero">
@@ -70,15 +82,25 @@ function Landing() {
             share ideas, and build projects together in real time.
           </p>
 
-          <div className="hero-actions">
-            <Link to="/signup" className="primary-button">
-              Get Started
-            </Link>
+          {!loading && (
+            <div className="hero-actions">
+              {isAuthenticated ? (
+                <Link to="/workspace" className="primary-button">
+                  Go To Dashboard
+                </Link>
+              ) : (
+                <>
+                  <Link to="/signup" className="primary-button">
+                    Get Started
+                  </Link>
 
-            <Link to="/signin" className="secondary-button">
-              Sign In
-            </Link>
-          </div>
+                  <Link to="/signin" className="secondary-button">
+                    Sign In
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         <div
@@ -88,64 +110,63 @@ function Landing() {
         >
           <div className="hero-card-outline"></div>
 
-<div className="hero-interactive-card">
-  <div className="hero-card-diagonal"></div>
+          <div className="hero-interactive-card">
+            <div className="hero-card-diagonal"></div>
 
-  <div className="hero-card-circle"></div>
+            <div className="hero-card-circle"></div>
 
-  {/* Mini code editor */}
-  <div className="hero-mini-editor">
-    <div className="hero-editor-header">
-      <div className="hero-window-dots">
-        <i></i>
-        <i></i>
-        <i></i>
-      </div>
-      <span>co.lab / app.js</span>
-      <small>LIVE</small>
-    </div>
+            {/* Mini code editor */}
+            <div className="hero-mini-editor">
+              <div className="hero-editor-header">
+                <div className="hero-window-dots">
+                  <i></i>
+                  <i></i>
+                  <i></i>
+                </div>
+                <span>co.lab / app.js</span>
+                <small>LIVE</small>
+              </div>
 
-    <div className="hero-code-content">
-      <div><span>01</span><i className="code-purple"></i></div>
-      <div><span>02</span><i className="code-green"></i></div>
-      <div><span>03</span><i className="code-white"></i></div>
-      <div><span>04</span><i className="code-blue"></i></div>
-      <div><span>05</span><i className="code-short"></i></div>
-    </div>
+              <div className="hero-code-content">
+                <div><span>01</span><i className="code-purple"></i></div>
+                <div><span>02</span><i className="code-green"></i></div>
+                <div><span>03</span><i className="code-white"></i></div>
+                <div><span>04</span><i className="code-blue"></i></div>
+                <div><span>05</span><i className="code-short"></i></div>
+              </div>
 
-    <div className="hero-editor-cursor">K</div>
-  </div>
+              <div className="hero-editor-cursor">K</div>
+            </div>
 
-  {/* Shared whiteboard */}
-  <div className="hero-mini-canvas">
-    <span>SHARED CANVAS</span>
+            {/* Shared whiteboard */}
+            <div className="hero-mini-canvas">
+              <span>SHARED CANVAS</span>
 
-    <div className="hero-canvas-shapes">
-      <i></i>
-      <i></i>
-      <i></i>
-    </div>
+              <div className="hero-canvas-shapes">
+                <i></i>
+                <i></i>
+                <i></i>
+              </div>
 
-    <small>IDEAS / 02</small>
-  </div>
+              <small>IDEAS / 02</small>
+            </div>
 
-  {/* Collaboration chat */}
-  <div className="hero-chat-bubble">
-    <div className="hero-chat-avatar">A</div>
+            {/* Collaboration chat */}
+            <div className="hero-chat-bubble">
+              <div className="hero-chat-avatar">A</div>
 
-    <div className="hero-chat-content">
-      <strong>Alex</strong>
-      <span>Looks good! Let's ship it.</span>
-    </div>
+              <div className="hero-chat-content">
+                <strong>Alex</strong>
+                <span>Looks good! Let's ship it.</span>
+              </div>
 
-    <div className="hero-chat-check">✓</div>
-  </div>
+              <div className="hero-chat-check">✓</div>
+            </div>
 
-  <span className="hero-card-label">
-    CO-CREATE / 001
-  </span>
-</div>
-
+            <span className="hero-card-label">
+              CO-CREATE / 001
+            </span>
+          </div>
         </div>
       </section>
     </main>

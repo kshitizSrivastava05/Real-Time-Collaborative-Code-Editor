@@ -12,8 +12,17 @@ class RoomChatManager:
         self.history_limit = history_limit
         self._lock = asyncio.Lock()
 
-    async def connect(self, room_id: str, websocket: WebSocket) -> None:
-        await websocket.accept()
+    async def connect(
+        self,
+        room_id: str,
+        websocket: WebSocket,
+        *,
+        accept_socket: bool = True
+    ) -> None:
+        # Normal callers let the manager accept the connection. The JWT chat
+        # router accepts earlier to receive its first-message auth handshake.
+        if accept_socket:
+            await websocket.accept()
 
         # Register and send history under the same lock so a newly arriving
         # message cannot overtake the initial history payload.

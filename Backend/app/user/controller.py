@@ -116,7 +116,7 @@ async def register(body: UserSchema, db: Session):
 def create_access_token(user_id: int) -> str:
 
     expiry_time = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.EXP_TIME
+        days=settings.EXP_TIME
     )
 
     payload = {

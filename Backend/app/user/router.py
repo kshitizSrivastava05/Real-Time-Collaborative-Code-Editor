@@ -17,6 +17,6 @@ def login_user(body : LoginSchema , db : Session = Depends(get_db)):
     return controller.login_user(body , db)
 
 @user_routes.get("/is_auth",response_model=UserResponseSchema,status_code=status.HTTP_200_OK)
-def is_auth( current_user: dict = Depends(is_authenticated) ):
+def is_auth( current_user = Depends(is_authenticated) ):
     return current_user
 

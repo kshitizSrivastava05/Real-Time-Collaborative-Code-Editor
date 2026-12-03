@@ -1,43 +1,21 @@
 
 from uuid import uuid4
-from threading import RLock
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.rooms.models import Room
+from app.rooms.models import Room, RoomMember
 from app.utils.db import LocalSession
 
 
-# Temporary storage for room members and saved rooms.
-# We will replace this with database tables later.
-active_rooms: dict[str, dict] = {}
+def _serialize_room(db: Session, room: Room, user_id=None):
+    """Convert a Room model into a JSON-friendly dictionary."""
 
-_rooms_lock = RLock()
-
-
-# Initialize temporary membership data for a room.
-def _initialize_room_state(room: Room):
-
-    with _rooms_lock:
-
-        if room.id not in active_rooms:
-            active_rooms[room.id] = {
-                "room_id": room.id,
-                "name": room.name,
-                "created_by": room.created_by,
-                "members": {room.created_by},
-                "saved_by": set()
-            }
-
-
-# Convert SQLAlchemy Room object into a dictionary.
-def _serialize_room(room: Room, user_id: str) -> dict:
-
-    _initialize_room_state(room)
-
-    with _rooms_lock:
-        member_count = len(active_rooms[room.id]["members"])
+    member_count = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room.id)
+        .count()
+    )
 
     return {
         "room_id": room.id,
@@ -45,231 +23,294 @@ def _serialize_room(room: Room, user_id: str) -> dict:
         "created_by": room.created_by,
         "created_at": room.created_at.isoformat(),
         "member_count": member_count,
-        "role": "owner" if room.created_by == user_id else "member"
+        "role": (
+            "owner"
+            if str(room.created_by) == str(user_id)
+            else "member"
+        ),
     }
 
 
-# Create a new room.
-def create_room(db: Session, owner_id: str, name: str) -> dict:
+def room_exists(room_id: str) -> bool:
+    """Check whether a room exists."""
+
+    db = LocalSession()
+
+    try:
+        return (
+            db.query(Room)
+            .filter(Room.id == room_id)
+            .first()
+            is not None
+        )
+    finally:
+        db.close()
+
+
+def create_room(db: Session, owner_id: int, name: str):
+    """Create a room and add its creator as the owner."""
 
     clean_name = name.strip()
 
     if not clean_name:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Room name cannot be empty."
+            detail="Room name cannot be empty.",
         )
 
-    # Generate a unique 10-character room ID.
-    room_id = uuid4().hex[:10]
+    if len(clean_name) > 100:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Room name cannot exceed 100 characters.",
+        )
 
-    new_room = Room(
-        id=room_id,
+    # Room.created_by is VARCHAR, so store the ID as a string.
+    owner_id_str = str(owner_id)
+
+    room = Room(
+        id=uuid4().hex[:10],
         name=clean_name,
-        created_by=owner_id
+        created_by=owner_id_str,
     )
 
     try:
-        # Add the room to the database session.
-        db.add(new_room)
+        db.add(room)
+        db.flush()
 
-        # Save the room in PostgreSQL.
+        # RoomMember.user_id is INTEGER.
+        owner_membership = RoomMember(
+            room_id=room.id,
+            user_id=owner_id,
+            role="owner",
+        )
+
+        db.add(owner_membership)
         db.commit()
-
-        # Retrieve database-generated values.
-        db.refresh(new_room)
-
-        # Initialize temporary member information.
-        _initialize_room_state(new_room)
-
-        return _serialize_room(new_room, owner_id)
+        db.refresh(room)
 
     except Exception:
         db.rollback()
         raise
 
-
-# Check whether a room exists.
-# Uses a separate session because this function is also used by WebSocket code.
-def room_exists(room_id: str) -> bool:
-
-    db = LocalSession()
-
-    try:
-        room = db.query(Room).filter(
-            Room.id == room_id
-        ).first()
-
-        return room is not None
-
-    finally:
-        db.close()
+    return _serialize_room(db, room, owner_id)
 
 
-# Get details of a particular room.
-def get_room(db: Session, room_id: str) -> dict:
+def list_created_rooms(db: Session, owner_id: int):
+    """Return all rooms created by the authenticated user."""
 
-    room = db.query(Room).filter(
-        Room.id == room_id
-    ).first()
-
-    if room is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Room not found."
-        )
-
-    return _serialize_room(room, room.created_by)
-
-
-# Get all rooms created by a particular user.
-def list_created_rooms(db: Session, owner_id: str) -> list[dict]:
-
-    rooms = db.query(Room).filter(
-        Room.created_by == owner_id
-    ).order_by(
-        Room.created_at.desc()
-    ).all()
+    rooms = (
+        db.query(Room)
+        .filter(Room.created_by == str(owner_id))
+        .order_by(Room.created_at.desc())
+        .all()
+    )
 
     return [
-        _serialize_room(room, owner_id)
+        _serialize_room(db, room, owner_id)
         for room in rooms
     ]
 
 
-# Get all rooms saved by a particular user.
-def list_saved_rooms(db: Session, user_id: str) -> list[dict]:
+def list_saved_rooms(db: Session, user_id: int):
+    """Return rooms the user has joined, excluding their own rooms."""
 
-    # Find room IDs saved by this user.
-    with _rooms_lock:
-        saved_room_ids = [
-            room_id
-            for room_id, room_data in active_rooms.items()
-            if user_id in room_data["saved_by"]
-        ]
-
-    if not saved_room_ids:
-        return []
-
-    # Fetch those rooms from PostgreSQL.
-    rooms = db.query(Room).filter(
-        Room.id.in_(saved_room_ids)
-    ).order_by(
-        Room.created_at.desc()
-    ).all()
+    rooms = (
+        db.query(Room)
+        .join(RoomMember, Room.id == RoomMember.room_id)
+        .filter(
+            RoomMember.user_id == user_id,
+            Room.created_by != str(user_id),
+        )
+        .order_by(Room.created_at.desc())
+        .all()
+    )
 
     return [
-        _serialize_room(room, user_id)
+        _serialize_room(db, room, user_id)
         for room in rooms
     ]
 
 
-# Join an existing room.
-def join_room(db: Session, room_id: str, user_id: str) -> dict:
+def get_room(db: Session, room_id: str):
+    """Return details of a room."""
 
-    room = db.query(Room).filter(
-        Room.id == room_id
-    ).first()
-
-    if room is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Room not found."
-        )
-
-    _initialize_room_state(room)
-
-    with _rooms_lock:
-
-        # Add the user to the room members.
-        active_rooms[room_id]["members"].add(user_id)
-
-        # Save the room in the user's Saved Rooms list.
-        if room.created_by != user_id:
-            active_rooms[room_id]["saved_by"].add(user_id)
-
-    return _serialize_room(room, user_id)
-
-
-# Remove a room from the user's Saved Rooms list.
-def remove_saved_room(db: Session, room_id: str, user_id: str):
-
-    room = db.query(Room).filter(
-        Room.id == room_id
-    ).first()
+    room = (
+        db.query(Room)
+        .filter(Room.id == room_id)
+        .first()
+    )
 
     if room is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Room not found."
+            detail="Room not found.",
         )
 
-    with _rooms_lock:
-
-        if room_id not in active_rooms or user_id not in active_rooms[room_id]["saved_by"]:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Room not found in Saved Rooms."
-            )
-
-        active_rooms[room_id]["saved_by"].discard(user_id)
+    return _serialize_room(db, room, room.created_by)
 
 
-# Delete a room (only its creator can delete it).
-def delete_room(db: Session, room_id: str, requester_id: str):
+def join_room(db: Session, room_id: str, user_id: int):
+    """Add a user to a room if they are not already a member."""
 
-    room = db.query(Room).filter(
-        Room.id == room_id
-    ).first()
+    room = (
+        db.query(Room)
+        .filter(Room.id == room_id)
+        .first()
+    )
 
     if room is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Room not found."
+            detail="Room not found.",
         )
 
-    if room.created_by != requester_id:
+    membership = (
+        db.query(RoomMember)
+        .filter(
+            RoomMember.room_id == room_id,
+            RoomMember.user_id == user_id,
+        )
+        .first()
+    )
+
+    if membership is None:
+        role = (
+            "owner"
+            if str(room.created_by) == str(user_id)
+            else "member"
+        )
+
+        membership = RoomMember(
+            room_id=room_id,
+            user_id=user_id,
+            role=role,
+        )
+
+        try:
+            db.add(membership)
+            db.commit()
+
+        except Exception:
+            db.rollback()
+            raise
+
+    return _serialize_room(db, room, user_id)
+
+
+def remove_saved_room(db: Session, room_id: str, user_id: int):
+    """Remove a joined room from the user's saved rooms."""
+
+    room = (
+        db.query(Room)
+        .filter(Room.id == room_id)
+        .first()
+    )
+
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Room not found.",
+        )
+
+    if str(room.created_by) == str(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot remove a room you own from Saved Rooms.",
+        )
+
+    membership = (
+        db.query(RoomMember)
+        .filter(
+            RoomMember.room_id == room_id,
+            RoomMember.user_id == user_id,
+        )
+        .first()
+    )
+
+    if membership is not None:
+        db.delete(membership)
+        db.commit()
+
+    return {"message": "Room removed from Saved Rooms."}
+
+
+def delete_room(db: Session, room_id: str, requester_id: int):
+    """Delete a room. Only its creator can delete it."""
+
+    room = (
+        db.query(Room)
+        .filter(Room.id == room_id)
+        .first()
+    )
+
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Room not found.",
+        )
+
+    if str(room.created_by) != str(requester_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the room creator can delete this room."
+            detail="Only the room owner can delete this room.",
         )
 
     try:
+        # Remove membership records first.
+        db.query(RoomMember).filter(
+            RoomMember.room_id == room_id
+        ).delete(synchronize_session=False)
+
         db.delete(room)
         db.commit()
 
-        # Remove temporary membership information.
-        with _rooms_lock:
-            active_rooms.pop(room_id, None)
-
     except Exception:
         db.rollback()
         raise
 
+    return {"message": "Room deleted successfully."}
 
-# Check whether a user is a member of a room.
-# This is also used by the WebSocket chat functionality.
-def is_room_member(room_id: str, user_id: str) -> bool:
+
+def is_room_member(room_id: str, user_id) -> bool:
+    """
+    Check room membership.
+
+    Supports numeric database user IDs and legacy creator IDs.
+    """
 
     db = LocalSession()
 
     try:
-        room = db.query(Room).filter(
-            Room.id == room_id
-        ).first()
+        room = (
+            db.query(Room)
+            .filter(Room.id == room_id)
+            .first()
+        )
 
         if room is None:
             return False
 
-        # The room creator is automatically a member.
-        if room.created_by == user_id:
+        # Allow the creator to access their room.
+        if str(room.created_by) == str(user_id):
             return True
 
-        with _rooms_lock:
-            if room_id not in active_rooms:
-                return False
+        # RoomMember.user_id is an integer.
+        try:
+            numeric_user_id = int(user_id)
+        except (TypeError, ValueError):
+            return False
 
-            return user_id in active_rooms[room_id]["members"]
+        membership = (
+            db.query(RoomMember)
+            .filter(
+                RoomMember.room_id == room_id,
+                RoomMember.user_id == numeric_user_id,
+            )
+            .first()
+        )
+
+        return membership is not None
 
     finally:
         db.close()
+

@@ -1,6 +1,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import "./App.css";
+import { useAuth } from "../context/AuthContext.jsx";
 import { Editor } from "@monaco-editor/react";
 import { Tldraw } from "tldraw";
 import "tldraw/tldraw.css";
@@ -28,6 +29,7 @@ import {
   Send,
   Moon,
   Sun,
+  LogOut,
 } from "lucide-react";
 
 function destroyMonacoBinding(bindingRef) {
@@ -246,32 +248,37 @@ function getGuestIdentity() {
 }
 
 
-const LOCAL_PROFILE_KEY = "colab.localProfile.v1";
+function getAccessToken() {
+  const token = localStorage.getItem("colab_access_token");
 
-function getLocalProfileId() {
+  if (!token) {
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  return token;
+}
+
+function getUserIdFromToken(token) {
   try {
-    let profileId = localStorage.getItem(LOCAL_PROFILE_KEY);
+    const encodedPayload = token.split(".")[1];
+    if (!encodedPayload) return null;
 
-    if (!profileId) {
-      profileId =
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const base64 = encodedPayload
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+    const paddedBase64 = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(paddedBase64));
+    const userId = Number(payload.sub);
 
-      localStorage.setItem(LOCAL_PROFILE_KEY, profileId);
-    }
-
-    return profileId;
+    return Number.isSafeInteger(userId) && userId > 0 ? userId : null;
   } catch {
-    throw new Error(
-      "Unable to access this browser's local profile. Enable local storage and try again."
-    );
+    return null;
   }
 }
 
 function getRoomRequestHeaders(json = false) {
   return {
-    "X-Guest-ID": getLocalProfileId(),
+    Authorization: `Bearer ${getAccessToken()}`,
     ...(json ? { "Content-Type": "application/json" } : {}),
   };
 }
@@ -293,6 +300,7 @@ function getMonacoLanguage(language) {
 }
 
 function App() {
+  const { logout } = useAuth();
   const roomId = new URLSearchParams(window.location.search).get("room");
 
   const [roomValid, setRoomValid] = useState(false);
@@ -358,6 +366,11 @@ function App() {
   const [editorFocused, setEditorFocused] = useState(false);
 
   const activeFile = files.find((file) => file.id === activeFileId);
+
+  const handleDashboardLogout = () => {
+    logout();
+    window.location.replace("/signin");
+  };
 
   useEffect(() => {
     try {
@@ -1066,32 +1079,50 @@ function App() {
     }
 
     let disposed = false;
-    const profileId = getLocalProfileId();
+    let token;
+    let currentUserId;
     const guestIdentity = getGuestIdentity();
 
-    setChatUserId(profileId);
+    try {
+      token = getAccessToken();
+      currentUserId = getUserIdFromToken(token);
+    } catch (error) {
+      setChatStatus("error");
+      setChatError(error.message || "Please sign in to use room chat.");
+      return;
+    }
+
+    if (!currentUserId) {
+      setChatStatus("error");
+      setChatError("Your login session is invalid. Please sign in again.");
+      return;
+    }
+
+    setChatUserId(currentUserId);
     setChatStatus("connecting");
     setChatError("");
     setChatMessages([]);
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const params = new URLSearchParams({
-      guest_id: profileId,
-      display_name: guestIdentity.name || "Guest",
-      display_color: guestIdentity.color || "#64748B",
-    });
-
     const socketUrl =
       `${protocol}//${window.location.hostname}:8000/ws/chat/` +
-      `${encodeURIComponent(roomId)}?${params.toString()}`;
+      `${encodeURIComponent(roomId)}`;
 
     const socket = new WebSocket(socketUrl);
     chatSocketRef.current = socket;
 
     socket.onopen = () => {
       if (disposed) return;
-      setChatStatus("connected");
-      setChatError("");
+
+      // Send the JWT in the first WebSocket message instead of the URL.
+      // This avoids exposing the token in query strings and access logs.
+      socket.send(
+        JSON.stringify({
+          type: "authenticate",
+          token,
+          display_color: guestIdentity.color || "#64748B",
+        })
+      );
     };
 
     socket.onmessage = (event) => {
@@ -1108,6 +1139,8 @@ function App() {
         setChatMessages(
           Array.isArray(payload.messages) ? payload.messages : []
         );
+        setChatStatus("connected");
+        setChatError("");
         return;
       }
 
@@ -1123,6 +1156,7 @@ function App() {
       }
 
       if (payload.type === "error") {
+        setChatStatus("error");
         setChatError(payload.message || "Chat error.");
       }
     };
@@ -1142,7 +1176,7 @@ function App() {
       if (event.code === 1008) {
         setChatStatus("error");
         setChatError(
-          "You are not a member of this room. Join the room before opening chat."
+          event.reason || "Authentication failed or you are not a member of this room."
         );
         return;
       }
@@ -1178,163 +1212,289 @@ function App() {
       return;
     }
 
-    const ydoc = new Y.Doc();
+    let disposed = false;
+    let ydoc = null;
+    let provider = null;
+    let yfiles = null;
+    let awareness = null;
+    let syncParticipants = null;
+    let syncFiles = null;
+    let handleSync = null;
+    let handleStatus = null;
+    let removeCurrentAwareness = null;
+    let ticketRefreshInterval = null;
 
-    const provider = new WebsocketProvider(
-      "ws://127.0.0.1:8000/ws",
-      roomId,
-      ydoc
-    );
-
-    const yfiles = ydoc.getMap("files");
-    const legacyText = ydoc.getText("monaco");
-    const awareness = provider.awareness;
-    const savedGuestIdentity = getGuestIdentity();
-    const guestIdentity = {
-      ...savedGuestIdentity,
-      sessionId:
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      connectedAt: Date.now(),
-    };
-    guestIdentityRef.current = guestIdentity;
-
-    awareness.setLocalStateField("user", guestIdentity);
-
-    const syncParticipants = () => {
-      const participantsByUser = new Map();
-
-      for (const [clientId, state] of awareness.getStates().entries()) {
-        if (!state?.user?.id || !state?.user?.name) continue;
-
-        const activity = state.activity || {};
-        const participant = {
-          clientId,
-          id: state.user.id,
-          name: state.user.name,
-          color: state.user.color || "#64748B",
-          activityLabel: activity.label || "In this room",
-          connectedAt: Number(state.user.connectedAt) || 0,
-        };
-
-        const existing = participantsByUser.get(participant.id);
-        const isCurrentClient = clientId === awareness.clientID;
-        const existingIsCurrentClient =
-          existing?.clientId === awareness.clientID;
-
-        // A refresh creates a new Yjs clientID but retains the same guest user ID.
-        // Prefer this page's own entry, otherwise keep the newest session entry.
-        if (
-          !existing ||
-          isCurrentClient ||
-          (!existingIsCurrentClient &&
-            participant.connectedAt > existing.connectedAt)
-        ) {
-          participantsByUser.set(participant.id, participant);
+    const requestYjsTicket = async () => {
+      const token = getAccessToken();
+      const response = await fetch(
+        `http://127.0.0.1:8000/rooms/${encodeURIComponent(roomId)}/yjs-ticket`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          cache: "no-store",
         }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const error = new Error(
+          data.detail || `Yjs authentication failed (${response.status}).`
+        );
+        error.status = response.status;
+        throw error;
       }
 
-      setParticipants(
-        Array.from(participantsByUser.values()).sort((a, b) =>
-          a.name.localeCompare(b.name)
-        )
-      );
+      if (typeof data.ticket !== "string" || !data.ticket) {
+        throw new Error("The server did not return a valid Yjs ticket.");
+      }
+
+      return data.ticket;
     };
 
-    awareness.on("change", syncParticipants);
-    syncParticipants();
+    const connectYjs = async () => {
+      try {
+        setYjsReady(false);
+        setConnectionStatus("Authenticating");
+        setActionError("");
 
-    let awarenessRemovedOnExit = false;
-    const removeCurrentAwareness = () => {
-      if (awarenessRemovedOnExit) return;
-      awarenessRemovedOnExit = true;
+        // Obtain a room-specific, short-lived ticket using the existing JWT.
+        const ticket = await requestYjsTicket();
 
-      removeAwarenessStates(
-        awareness,
-        [ydoc.clientID],
-        "co.lab page exit"
-      );
-    };
+        // The component may have unmounted while the ticket request was pending.
+        if (disposed) return;
 
-    window.addEventListener("beforeunload", removeCurrentAwareness);
-    window.addEventListener("pagehide", removeCurrentAwareness);
+        ydoc = new Y.Doc();
 
-    ydocRef.current = ydoc;
-    providerRef.current = provider;
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const websocketUrl = `${protocol}//${window.location.hostname}:8000/ws`;
 
-    const syncFiles = () => {
-      const sharedFiles = Array.from(yfiles.values());
-
-      setFiles(sharedFiles);
-
-      setActiveFileId((currentActiveId) => {
-        const stillExists = sharedFiles.some(
-          (file) => file.id === currentActiveId
+        // y-websocket appends params to /{roomId} and reuses updated params
+        // whenever it establishes a new connection after a network interruption.
+        provider = new WebsocketProvider(
+          websocketUrl,
+          roomId,
+          ydoc,
+          {
+            params: { ticket },
+          }
         );
 
-        return stillExists
-          ? currentActiveId
-          : sharedFiles[0]?.id || "";
-      });
-    };
+        yfiles = ydoc.getMap("files");
+        const legacyText = ydoc.getText("monaco");
+        awareness = provider.awareness;
+        const savedGuestIdentity = getGuestIdentity();
+        const guestIdentity = {
+          ...savedGuestIdentity,
+          sessionId:
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          connectedAt: Date.now(),
+        };
+        guestIdentityRef.current = guestIdentity;
 
-    yfiles.observe(syncFiles);
+        awareness.setLocalStateField("user", guestIdentity);
 
-    const handleSync = (isSynced) => {
-      if (!isSynced) return;
+        syncParticipants = () => {
+          const participantsByUser = new Map();
 
-      if (yfiles.size === 0) {
-        yfiles.set("main-file", {
-          id: "main-file",
-          name: "Main.java",
-          language: "java",
-        });
-      }
+          for (const [clientId, state] of awareness.getStates().entries()) {
+            if (!state?.user?.id || !state?.user?.name) continue;
 
-      const mainText = ydoc.getText("file:main-file");
+            const activity = state.activity || {};
+            const participant = {
+              clientId,
+              id: state.user.id,
+              name: state.user.name,
+              color: state.user.color || "#64748B",
+              activityLabel: activity.label || "In this room",
+              connectedAt: Number(state.user.connectedAt) || 0,
+            };
 
-      if (mainText.length === 0) {
-        if (legacyText.length > 0) {
-          mainText.insert(0, legacyText.toString());
-        } else {
-          mainText.insert(
-            0,
-            'public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from co.lab");\n    }\n}'
+            const existing = participantsByUser.get(participant.id);
+            const isCurrentClient = clientId === awareness.clientID;
+            const existingIsCurrentClient =
+              existing?.clientId === awareness.clientID;
+
+            // A refresh creates a new Yjs clientID but retains the same guest user ID.
+            // Prefer this page's own entry, otherwise keep the newest session entry.
+            if (
+              !existing ||
+              isCurrentClient ||
+              (!existingIsCurrentClient &&
+                participant.connectedAt > existing.connectedAt)
+            ) {
+              participantsByUser.set(participant.id, participant);
+            }
+          }
+
+          setParticipants(
+            Array.from(participantsByUser.values()).sort((a, b) =>
+              a.name.localeCompare(b.name)
+            )
           );
-        }
+        };
+
+        awareness.on("change", syncParticipants);
+        syncParticipants();
+
+        let awarenessRemovedOnExit = false;
+        removeCurrentAwareness = () => {
+          if (awarenessRemovedOnExit) return;
+          awarenessRemovedOnExit = true;
+
+          removeAwarenessStates(
+            awareness,
+            [ydoc.clientID],
+            "co.lab page exit"
+          );
+        };
+
+        window.addEventListener("beforeunload", removeCurrentAwareness);
+        window.addEventListener("pagehide", removeCurrentAwareness);
+
+        ydocRef.current = ydoc;
+        providerRef.current = provider;
+
+        syncFiles = () => {
+          const sharedFiles = Array.from(yfiles.values());
+
+          setFiles(sharedFiles);
+
+          setActiveFileId((currentActiveId) => {
+            const stillExists = sharedFiles.some(
+              (file) => file.id === currentActiveId
+            );
+
+            return stillExists
+              ? currentActiveId
+              : sharedFiles[0]?.id || "";
+          });
+        };
+
+        yfiles.observe(syncFiles);
+
+        handleSync = (isSynced) => {
+          if (!isSynced) return;
+
+          if (yfiles.size === 0) {
+            yfiles.set("main-file", {
+              id: "main-file",
+              name: "Main.java",
+              language: "java",
+            });
+          }
+
+          const mainText = ydoc.getText("file:main-file");
+
+          if (mainText.length === 0) {
+            if (legacyText.length > 0) {
+              mainText.insert(0, legacyText.toString());
+            } else {
+              mainText.insert(
+                0,
+                'public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from co.lab");\n    }\n}'
+              );
+            }
+          }
+
+          syncFiles();
+          setYjsReady(true);
+        };
+
+        handleStatus = ({ status }) => {
+          setConnectionStatus(
+            status === "connected" ? "Connected" : "Disconnected"
+          );
+        };
+
+        provider.on("sync", handleSync);
+        provider.on("status", handleStatus);
+
+        // Tickets expire after 60 seconds. Refresh every 30 seconds so the
+        // provider has a valid ticket ready for any automatic reconnection.
+        // Updating provider.params does not interrupt the current connection.
+        ticketRefreshInterval = window.setInterval(async () => {
+          if (disposed || !provider) return;
+
+          try {
+            const refreshedTicket = await requestYjsTicket();
+            if (disposed || !provider) return;
+
+            provider.params = {
+              ...provider.params,
+              ticket: refreshedTicket,
+            };
+          } catch (error) {
+            if (disposed) return;
+
+            // Authentication, membership removal, or room deletion is a
+            // permanent failure: stop reconnect attempts immediately.
+            if ([401, 403, 404].includes(error.status)) {
+              provider?.disconnect();
+              setConnectionStatus("Disconnected");
+              setYjsReady(false);
+              setActionError(
+                error.message || "Yjs access is no longer authorized."
+              );
+              return;
+            }
+
+            // A temporary network/server error should not interrupt a working
+            // connection. The next refresh attempt will try again.
+            console.warn("Could not refresh the Yjs ticket:", error);
+          }
+        }, 30_000);
+      } catch (error) {
+        if (disposed) return;
+
+        console.error("Unable to establish authenticated Yjs connection:", error);
+        setConnectionStatus("Disconnected");
+        setYjsReady(false);
+        setActionError(
+          error.message || "Unable to authenticate the collaborative workspace."
+        );
       }
-
-      syncFiles();
-      setYjsReady(true);
     };
 
-    const handleStatus = ({ status }) => {
-      setConnectionStatus(
-        status === "connected" ? "Connected" : "Disconnected"
-      );
-    };
-
-    provider.on("sync", handleSync);
-    provider.on("status", handleStatus);
+    connectYjs();
 
     return () => {
-      provider.off("sync", handleSync);
-      provider.off("status", handleStatus);
-      yfiles.unobserve(syncFiles);
-      awareness.off("change", syncParticipants);
+      disposed = true;
 
-      window.removeEventListener("beforeunload", removeCurrentAwareness);
-      window.removeEventListener("pagehide", removeCurrentAwareness);
-      removeCurrentAwareness();
+      if (ticketRefreshInterval !== null) {
+        window.clearInterval(ticketRefreshInterval);
+      }
+
+      if (provider && handleSync) {
+        provider.off("sync", handleSync);
+      }
+      if (provider && handleStatus) {
+        provider.off("status", handleStatus);
+      }
+      if (yfiles && syncFiles) {
+        yfiles.unobserve(syncFiles);
+      }
+      if (awareness && syncParticipants) {
+        awareness.off("change", syncParticipants);
+      }
+
+      if (removeCurrentAwareness) {
+        window.removeEventListener("beforeunload", removeCurrentAwareness);
+        window.removeEventListener("pagehide", removeCurrentAwareness);
+        removeCurrentAwareness();
+      }
 
       destroyMonacoBinding(bindingRef);
 
       modelsRef.current.forEach((model) => model.dispose());
       modelsRef.current.clear();
 
-      provider.destroy();
-      ydoc.destroy();
+      provider?.destroy();
+      ydoc?.destroy();
 
       setParticipants([]);
       guestIdentityRef.current = null;
@@ -1441,9 +1601,21 @@ function App() {
               <span className="text-xl font-extrabold tracking-[-1.5px]">co.lab</span>
               <span className="mb-[-7px] h-2 w-2 bg-[#3547D0]" />
             </a>
-            <span className="text-[11px] font-semibold uppercase tracking-[1.2px] text-[#777870]">
-              Collaborative workspace
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-[11px] font-semibold uppercase tracking-[1.2px] text-[#777870]">
+                Collaborative workspace
+              </span>
+              <button
+                type="button"
+                onClick={handleDashboardLogout}
+                className="inline-flex items-center gap-2 border border-[#D6D4CA] bg-white px-3 py-2 text-xs font-semibold text-[#656674] transition hover:border-[#A33B31] hover:bg-[#FCEDEA] hover:text-[#A33B31] focus:outline-none focus:ring-2 focus:ring-[#3547D0]/30"
+                aria-label="Log out of co.lab"
+                title="Log out"
+              >
+                <LogOut size={14} />
+                Log out
+              </button>
+            </div>
           </header>
 
           <section className="py-8 sm:py-10">
@@ -2275,7 +2447,10 @@ function App() {
 
               <div className="space-y-4">
                 {chatMessages.map((message) => {
-                  const isOwnMessage = message.sender_id === chatUserId;
+                  const isOwnMessage = Number(message.sender_id) === Number(chatUserId);
+                  const senderName = isOwnMessage
+                    ? "You"
+                    : String(message.sender_name || "Guest").trim() || "Guest";
 
                   return (
                     <div
@@ -2306,14 +2481,14 @@ function App() {
                               : "rounded-bl-sm border border-[#D6D4CA] bg-white text-[#262733]"
                           }`}
                         >
-                          {!isOwnMessage && (
-                            <p
-                              className="mb-1 text-[11px] font-semibold"
-                              style={{ color: message.sender_color || "#475569" }}
-                            >
-                              {message.sender_name || "Guest"}
-                            </p>
-                          )}
+                          <p
+                            className={`mb-1 text-[11px] font-semibold ${
+                              isOwnMessage ? "text-right" : "text-left"
+                            }`}
+                            style={{ color: message.sender_color || "#475569" }}
+                          >
+                            {senderName}
+                          </p>
 
                           <p className="whitespace-pre-wrap break-words text-sm leading-5">
                             {message.content}
