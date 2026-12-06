@@ -39,3 +39,6 @@ class TokenResponseSchema(BaseModel):
 
     access_token: str
     token_type: str = "bearer"
+
+class ProfileNameUpdateSchema(BaseModel):
+    name: str = Field(min_length=2, max_length=100)    

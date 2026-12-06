@@ -30,6 +30,10 @@ import {
   Moon,
   Sun,
   LogOut,
+  UserRound,
+  Mail,
+  AtSign,
+  Save,
 } from "lucide-react";
 
 function destroyMonacoBinding(bindingRef) {
@@ -309,6 +313,13 @@ function App() {
   const [yjsReady, setYjsReady] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState("Connecting");
   const [participants, setParticipants] = useState([]);
+  const [dashboardView, setDashboardView] = useState("rooms");
+  const [profileData, setProfileData] = useState(null);
+  const [profileName, setProfileName] = useState("");
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [profileSuccess, setProfileSuccess] = useState("");
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [newRoomName, setNewRoomName] = useState("");
   const [createdRooms, setCreatedRooms] = useState([]);
@@ -370,6 +381,92 @@ function App() {
   const handleDashboardLogout = () => {
     logout();
     window.location.replace("/signin");
+  };
+
+  // Load the signed-in account details for the dashboard profile page.
+  useEffect(() => {
+    if (roomId) return undefined;
+
+    const controller = new AbortController();
+
+    const loadProfile = async () => {
+      setProfileLoading(true);
+      setProfileError("");
+
+      try {
+        const response = await fetch("http://127.0.0.1:8000/user/is_auth", {
+          headers: getRoomRequestHeaders(),
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string"
+              ? data.detail
+              : `Could not load your profile (${response.status}).`
+          );
+        }
+
+        const user = data.user || data;
+        setProfileData(user);
+        setProfileName(String(user.name || ""));
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          setProfileError(error.message || "Unable to load your profile.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setProfileLoading(false);
+      }
+    };
+
+    loadProfile();
+    return () => controller.abort();
+  }, [roomId]);
+
+  const handleSaveProfile = async (event) => {
+    event.preventDefault();
+
+    const cleanName = profileName.trim();
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      setProfileError("Name must contain between 2 and 100 characters.");
+      setProfileSuccess("");
+      return;
+    }
+
+    setProfileSaving(true);
+    setProfileError("");
+    setProfileSuccess("");
+
+    try {
+      const response = await fetch("http://127.0.0.1:8000/user/profile", {
+        method: "PATCH",
+        headers: getRoomRequestHeaders(true),
+        body: JSON.stringify({ name: cleanName }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = Array.isArray(data.detail)
+          ? data.detail.map((item) => item.msg || JSON.stringify(item)).join(" ")
+          : data.detail;
+        throw new Error(
+          typeof detail === "string"
+            ? detail
+            : `Could not update your profile (${response.status}).`
+        );
+      }
+
+      const updatedUser = data.user || data;
+      setProfileData(updatedUser);
+      setProfileName(String(updatedUser.name || cleanName));
+      setProfileSuccess("Your name has been updated successfully.");
+    } catch (error) {
+      setProfileError(error.message || "Unable to save your profile.");
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   useEffect(() => {
@@ -725,12 +822,21 @@ function App() {
     }
   };
 
+  // Keep the active terminal line visible while output or user input changes.
   useEffect(() => {
     const terminal = terminalOutputRef.current;
     if (terminal) {
       terminal.scrollTop = terminal.scrollHeight;
     }
-  }, [terminalOutput]);
+  }, [terminalOutput, terminalInput]);
+
+  // The inline input is mounted only after the execution socket is ready.
+  // Focus it after React renders so the terminal caret is immediately visible.
+  useEffect(() => {
+    if (terminalOpen && isRunning && executionStatus === "running") {
+      terminalInputRef.current?.focus();
+    }
+  }, [terminalOpen, isRunning, executionStatus]);
 
   useEffect(() => {
     if (roomId) return;
@@ -941,6 +1047,16 @@ function App() {
       return;
     }
 
+    let accessToken;
+    try {
+      accessToken = getAccessToken();
+    } catch (error) {
+      appendTerminalOutput(`\n[Authentication] ${error.message}\n`);
+      setExecutionStatus("error");
+      setIsRunning(false);
+      return;
+    }
+
     const previousSocket = executionSocketRef.current;
     if (previousSocket) {
       if (previousSocket.readyState === WebSocket.OPEN) {
@@ -966,6 +1082,7 @@ function App() {
       socket.send(
         JSON.stringify({
           type: "run",
+          token: accessToken,
           language,
           filename: activeFile.name,
           code: currentCode,
@@ -998,6 +1115,13 @@ function App() {
         appendTerminalOutput(`\n[Error] ${message.message || "Execution failed."}\n`);
         setExecutionStatus("error");
         setIsRunning(false);
+        return;
+      }
+
+      if (message.type === "stopped") {
+        setExecutionStatus("stopped");
+        setIsRunning(false);
+        executionSocketRef.current = null;
         return;
       }
 
@@ -1254,16 +1378,61 @@ function App() {
       return data.ticket;
     };
 
+    // Read the authenticated account profile so Yjs presence uses the
+    // registered name instead of a generated Guest label.
+    const requestCurrentUserProfile = async () => {
+      const token = getAccessToken();
+      const userId = getUserIdFromToken(token);
+
+      if (!userId) {
+        throw new Error("Your login session is invalid. Please sign in again.");
+      }
+
+      const response = await fetch("http://127.0.0.1:8000/user/is_auth", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        cache: "no-store",
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : `Could not load your profile (${response.status}).`
+        );
+      }
+
+      const profile = data.user || data;
+      const name = String(profile.name || profile.username || "").trim();
+
+      if (!name) {
+        throw new Error(
+          "Your profile response does not contain a name. Check UserResponseSchema."
+        );
+      }
+
+      return {
+        id: `user-${userId}`,
+        name,
+      };
+    };
+
     const connectYjs = async () => {
       try {
         setYjsReady(false);
         setConnectionStatus("Authenticating");
         setActionError("");
 
-        // Obtain a room-specific, short-lived ticket using the existing JWT.
-        const ticket = await requestYjsTicket();
+        // Fetch the room ticket and registered account name in parallel.
+        const [ticket, currentUser] = await Promise.all([
+          requestYjsTicket(),
+          requestCurrentUserProfile(),
+        ]);
 
-        // The component may have unmounted while the ticket request was pending.
+        // The component may have unmounted while the requests were pending.
         if (disposed) return;
 
         ydoc = new Y.Doc();
@@ -1288,6 +1457,7 @@ function App() {
         const savedGuestIdentity = getGuestIdentity();
         const guestIdentity = {
           ...savedGuestIdentity,
+          ...currentUser,
           sessionId:
             typeof crypto !== "undefined" && crypto.randomUUID
               ? crypto.randomUUID()
@@ -1319,7 +1489,7 @@ function App() {
             const existingIsCurrentClient =
               existing?.clientId === awareness.clientID;
 
-            // A refresh creates a new Yjs clientID but retains the same guest user ID.
+            // A refresh creates a new Yjs clientID but retains the same account ID.
             // Prefer this page's own entry, otherwise keep the newest session entry.
             if (
               !existing ||
@@ -1591,6 +1761,160 @@ function App() {
     };
   }, [yjsReady, activeFileId, roomId]);
 
+  if (!roomId && dashboardView === "profile") {
+    const displayName = profileData?.name || profileName || "Your profile";
+    const initials = displayName.trim().charAt(0).toUpperCase() || "U";
+
+    return (
+      <main className="min-h-screen bg-[#F1EFE7] px-4 py-6 text-[#18191F] sm:px-6 sm:py-8">
+        <div className="mx-auto max-w-4xl">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6D4CA] pb-4">
+            <a href="/" className="inline-flex items-center gap-2 text-[#18191F] no-underline">
+              <Code2 size={22} className="text-[#3547D0]" />
+              <span className="text-xl font-extrabold tracking-[-1.5px]">co.lab</span>
+              <span className="mb-[-7px] h-2 w-2 bg-[#3547D0]" />
+            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDashboardView("rooms");
+                  setProfileError("");
+                  setProfileSuccess("");
+                }}
+                className="inline-flex items-center gap-2 border border-[#D6D4CA] bg-white px-3 py-2 text-xs font-semibold text-[#656674] transition hover:border-[#3547D0] hover:text-[#3547D0]"
+              >
+                <ArrowLeft size={14} />
+                Back to workspace
+              </button>
+              <button
+                type="button"
+                onClick={handleDashboardLogout}
+                className="inline-flex items-center gap-2 border border-[#D6D4CA] bg-white px-3 py-2 text-xs font-semibold text-[#656674] transition hover:border-[#A33B31] hover:bg-[#FCEDEA] hover:text-[#A33B31]"
+                aria-label="Log out of co.lab"
+                title="Log out"
+              >
+                <LogOut size={14} />
+                Log out
+              </button>
+            </div>
+          </header>
+
+          <section className="py-8 sm:py-10">
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-[2px] text-[#3547D0]">
+              Account / Personal details
+            </p>
+            <h1 className="text-3xl font-extrabold tracking-[-1.8px] sm:text-4xl">
+              Your profile
+            </h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-[#777870]">
+              View your account information and keep your display name up to date for your collaborators.
+            </p>
+          </section>
+
+          <section className="border border-[#D6D4CA] bg-white shadow-[4px_4px_0_rgba(24,25,31,0.04)]">
+            <div className="flex items-center gap-4 border-b border-[#E6E4DB] px-5 py-5 sm:px-7">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#E8EAFE] text-xl font-bold text-[#3547D0]">
+                {initials}
+              </div>
+              <div className="min-w-0">
+                <h2 className="truncate text-lg font-bold">{displayName}</h2>
+                <p className="text-xs text-[#777870]">co.lab account</p>
+              </div>
+            </div>
+
+            {profileLoading ? (
+              <p className="px-5 py-8 text-sm text-[#777870] sm:px-7">Loading your personal details...</p>
+            ) : (
+              <form onSubmit={handleSaveProfile} className="space-y-5 px-5 py-6 sm:px-7">
+                <div>
+                  <label htmlFor="profile-name" className="mb-2 block text-xs font-bold uppercase tracking-wide text-[#656674]">
+                    Display name
+                  </label>
+                  <input
+                    id="profile-name"
+                    type="text"
+                    value={profileName}
+                    onChange={(event) => {
+                      setProfileName(event.target.value);
+                      setProfileError("");
+                      setProfileSuccess("");
+                    }}
+                    minLength={2}
+                    maxLength={100}
+                    required
+                    placeholder="Enter your name"
+                    className="w-full max-w-xl border border-[#D6D4CA] bg-[#FCFCFA] px-3 py-3 text-sm text-[#18191F] outline-none transition focus:border-[#3547D0] focus:ring-2 focus:ring-[#3547D0]/10"
+                  />
+                  <p className="mt-1.5 text-xs text-[#93948D]">
+                    This name appears in the Participants list and room chat.
+                  </p>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="border border-[#E6E4DB] bg-[#FCFCFA] p-4">
+                    <div className="mb-2 flex items-center gap-2 text-[#777870]">
+                      <AtSign size={14} />
+                      <span className="text-[10px] font-bold uppercase tracking-wide">Username</span>
+                    </div>
+                    <p className="break-all text-sm font-semibold text-[#262733]">
+                      {profileData?.username || "Not available"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#93948D]">Username cannot be changed here.</p>
+                  </div>
+                  <div className="border border-[#E6E4DB] bg-[#FCFCFA] p-4">
+                    <div className="mb-2 flex items-center gap-2 text-[#777870]">
+                      <Mail size={14} />
+                      <span className="text-[10px] font-bold uppercase tracking-wide">Email address</span>
+                    </div>
+                    <p className="break-all text-sm font-semibold text-[#262733]">
+                      {profileData?.email || "Not available"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#93948D]">Email is read-only.</p>
+                  </div>
+                </div>
+
+                {profileError && (
+                  <p role="alert" className="border border-[#E8B9B2] bg-[#FCEDEA] px-3 py-2.5 text-sm text-[#A33B31]">
+                    {profileError}
+                  </p>
+                )}
+                {profileSuccess && (
+                  <p role="status" className="border border-[#C9D8A5] bg-[#F2F6E8] px-3 py-2.5 text-sm text-[#58651F]">
+                    {profileSuccess}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#E6E4DB] pt-5">
+                  <button
+                    type="submit"
+                    disabled={profileSaving || !profileData}
+                    className="inline-flex items-center gap-2 border border-[#3547D0] bg-[#3547D0] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#2636AD] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Save size={14} />
+                    {profileSaving ? "Saving..." : "Save changes"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileName(String(profileData?.name || ""));
+                      setProfileError("");
+                      setProfileSuccess("");
+                    }}
+                    disabled={profileSaving || !profileData}
+                    className="border border-[#D6D4CA] bg-white px-4 py-2.5 text-xs font-semibold text-[#656674] transition hover:border-[#3547D0] hover:text-[#3547D0] disabled:opacity-50"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
+      </main>
+    );
+  }
+
   if (!roomId) {
     return (
       <main className="min-h-screen bg-[#F1EFE7] px-4 py-6 text-[#18191F] sm:px-6 sm:py-8">
@@ -1605,6 +1929,18 @@ function App() {
               <span className="text-[11px] font-semibold uppercase tracking-[1.2px] text-[#777870]">
                 Collaborative workspace
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDashboardView("profile");
+                  setProfileError("");
+                  setProfileSuccess("");
+                }}
+                className="inline-flex items-center gap-2 border border-[#D6D4CA] bg-white px-3 py-2 text-xs font-semibold text-[#656674] transition hover:border-[#3547D0] hover:text-[#3547D0] focus:outline-none focus:ring-2 focus:ring-[#3547D0]/30"
+              >
+                <UserRound size={14} />
+                Profile
+              </button>
               <button
                 type="button"
                 onClick={handleDashboardLogout}
@@ -2100,37 +2436,44 @@ function App() {
               className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2 pr-1"
               style={{ scrollbarWidth: "thin", scrollbarColor: "#A6A4B2 #F1EFE7" }}
             >
-              {participants.map((participant) => (
-                <div
-                  key={participant.clientId}
-                  title={`${participant.name}: ${participant.activityLabel}`}
-                  className="flex min-w-0 items-center gap-2 rounded-md px-2 py-2 hover:bg-[#EAE8F0]"
-                >
-                  <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                    style={{ backgroundColor: participant.color }}
+              {participants.map((participant) => {
+                const isCurrentUser =
+                  participant.id === guestIdentityRef.current?.id;
+
+                return (
+                  <div
+                    key={participant.clientId}
+                    title={`${participant.name}: ${participant.activityLabel}`}
+                    className="flex min-w-0 items-center gap-2 rounded-md px-2 py-2 hover:bg-[#EAE8F0]"
                   >
-                    {(participant.id === guestIdentityRef.current?.id
-                      ? "You"
-                      : participant.name
-                    ).slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-semibold text-[#262733]">
-                      {participant.id === guestIdentityRef.current?.id
-                        ? "You"
-                        : participant.name}
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                      style={{ backgroundColor: participant.color }}
+                    >
+                      {participant.name.slice(0, 1).toUpperCase()}
                     </span>
-                    <span className="truncate text-xs text-[#777985]">
-                      {participant.activityLabel}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-[#262733]">
+                          {participant.name}
+                        </span>
+                        {isCurrentUser && (
+                          <span className="shrink-0 rounded bg-[#E8EAFE] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-[#3547D0]">
+                            You
+                          </span>
+                        )}
+                      </span>
+                      <span className="truncate text-xs text-[#777985]">
+                        {participant.activityLabel}
+                      </span>
                     </span>
-                  </span>
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#EEF2D8]0"
-                    title="Online"
-                  />
-                </div>
-              ))}
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#EEF2D8]0"
+                      title="Online"
+                    />
+                  </div>
+                );
+              })}
 
               {participants.length === 0 && (
                 <p className="px-2 py-3 text-xs text-[#9395A0]">
@@ -2319,47 +2662,45 @@ function App() {
 
                 <div
                   ref={terminalOutputRef}
-                  className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[13px] leading-5 text-[#E9E9EF]"
+                  onClick={() => {
+                    if (isRunning && executionStatus === "running") {
+                      terminalInputRef.current?.focus();
+                    }
+                  }}
+                  className={`min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[13px] leading-5 text-[#E9E9EF] ${
+                    isRunning && executionStatus === "running" ? "cursor-text" : ""
+                  }`}
                   style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                  aria-label="Program terminal. Click to type program input."
                 >
-                  {terminalOutput || (
+                  {terminalOutput ? (
+                    <span>{terminalOutput}</span>
+                  ) : (
                     <span className="text-[#777985]">
                       Press Run to start the program. Program output and errors will appear here.
                     </span>
                   )}
-                </div>
 
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (terminalInput.trim() || terminalInput.length === 0) {
-                      handleTerminalInputKeyDown({
-                        key: "Enter",
-                        preventDefault: () => {},
-                        ctrlKey: false,
-                      });
-                    }
-                  }}
-                  className="flex shrink-0 items-center gap-2 border-t border-[#414252] px-3 py-2 font-mono"
-                >
-                  <span className="select-none text-[#D9F36A]">&gt;</span>
-                  <input
-                    ref={terminalInputRef}
-                    type="text"
-                    value={terminalInput}
-                    onChange={(event) => setTerminalInput(event.target.value)}
-                    onKeyDown={handleTerminalInputKeyDown}
-                    disabled={!isRunning || executionStatus !== "running"}
-                    placeholder={
-                      isRunning
-                        ? "Type program input and press Enter..."
-                        : "Run a program to enter input..."
-                    }
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="min-w-0 flex-1 bg-transparent text-[13px] text-[#E9E9EF] outline-none placeholder:text-[#888A99] disabled:cursor-not-allowed"
-                  />
-                </form>
+                  {isRunning && executionStatus === "running" && (
+                    <input
+                      ref={terminalInputRef}
+                      type="text"
+                      value={terminalInput}
+                      onChange={(event) => setTerminalInput(event.target.value)}
+                      onKeyDown={handleTerminalInputKeyDown}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      aria-label="Program input"
+                      title="Type program input and press Enter"
+                      className="inline-block align-baseline border-0 bg-transparent p-0 font-mono text-[13px] leading-5 text-[#E9E9EF] caret-[#D9F36A] outline-none"
+                      style={{
+                        width: `${Math.max(1, terminalInput.length + 1)}ch`,
+                        maxWidth: "100%",
+                      }}
+                    />
+                  )}
+                </div>
               </section>
             )}
           </div>

@@ -1,7 +1,7 @@
 from fastapi import APIRouter , Depends , status ,Request , BackgroundTasks
 from app.utils.db import get_db
 from sqlalchemy.orm import Session
-from app.user.dtos import UserSchema , UserResponseSchema , LoginSchema
+from app.user.dtos import UserSchema , UserResponseSchema , LoginSchema , ProfileNameUpdateSchema
 from app.user import controller
 from app.utils.helpers import is_authenticated
 
@@ -20,3 +20,10 @@ def login_user(body : LoginSchema , db : Session = Depends(get_db)):
 def is_auth( current_user = Depends(is_authenticated) ):
     return current_user
 
+@user_routes.patch("/profile", response_model=UserResponseSchema)
+def update_profile(
+    body: ProfileNameUpdateSchema,
+    current_user=Depends(is_authenticated),
+    db: Session = Depends(get_db),
+):
+    return controller.update_profile_name(body, current_user, db)

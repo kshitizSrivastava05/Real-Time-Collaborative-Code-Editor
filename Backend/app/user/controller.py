@@ -173,3 +173,20 @@ def login_user(body: LoginSchema, db: Session):
     )
 
 
+def update_profile_name(
+    body: ProfileNameUpdateSchema,
+    current_user: UserModel,
+    db: Session,
+):
+    clean_name = body.name.strip()
+
+    if len(clean_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Name must contain at least 2 non-space characters.",
+        )
+
+    current_user.name = clean_name
+    db.commit()
+    db.refresh(current_user)
+    return current_user
