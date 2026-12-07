@@ -1,19 +1,36 @@
-# Node.js dependencies
-**/node_modules/
 
-# Python virtual environments
-**/.venv/
-venv/
-.venv/
-
-# Environment variables
-.env
-**/.env
-
-
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
 
-# Build files
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Node.js
+node_modules/
 dist/
+build/
+npm-debug.log*
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+*.tmp
+
+# Coverage
+.coverage
+htmlcov/

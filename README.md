@@ -1,224 +1,374 @@
 # co.lab — Real-Time Collaborative Code Editor
 
-**co.lab** is a collaborative development workspace where authenticated users can create or join rooms, edit code together in real time, sketch on a shared whiteboard, and communicate through room-based chat.
+**Code together. Build together.**
 
-The project is being developed with a focus on real-time collaboration, room-level authorization, and a clean path toward persistent collaborative documents and isolated code execution.
+co.lab is a real-time collaborative development environment where multiple users can work in the same coding workspace. It combines a collaborative code editor, synchronized whiteboard, room-based chat, file persistence, and code execution in one platform.
 
-> **Project status:** Core collaboration, room management, user authentication, and initial Yjs WebSocket authorization are implemented. Joined-member authorization testing, persistent collaborative data, production-grade code execution, automated tests, and deployment remain in progress.
-
----
-
-## Features implemented
-
-### Authentication and accounts
-
-- User registration with name, username, email, and password.
-- User login using JWT access tokens.
-- Password hashing using `pwdlib`.
-- Protected backend endpoints using bearer-token authentication.
-- Frontend session validation and automatic session expiry handling.
-- Dashboard logout that clears the saved access token and returns the user to sign-in.
-- Readable formatting for FastAPI validation errors in the frontend.
-
-### Room management
-
-- Create rooms with a user-defined name.
-- Generate unique room IDs.
-- Join an existing room using its room ID.
-- Display **Your Rooms** and **Saved Rooms** on the dashboard.
-- Restrict room deletion to the room owner.
-- Store room metadata and room membership in PostgreSQL.
-- Use the authenticated user's database ID for `RoomMember` membership records.
-
-### Collaborative code editor
-
-- Monaco Editor as the code-editing interface.
-- Real-time document synchronization using Yjs.
-- `y-websocket` for WebSocket transport.
-- `y-monaco` to bind Monaco Editor models to shared Yjs text.
-- Multiple files in a room, with shared file metadata and content.
-- Live collaborator presence and cursor/selection awareness.
-- Editor theme switching between light and dark modes.
-
-### Shared whiteboard
-
-- Tldraw provides the whiteboard interface.
-- Whiteboard document records are synchronized through a Yjs shared map.
-- Editor and whiteboard are available as separate workspace views.
-
-### Room chat
-
-- Room-based real-time chat over WebSockets.
-- JWT authentication for chat connections.
-- Server-side room membership checks before chat access and message handling.
-- Messages display the sender's registered account name.
-- The current user's own messages are visually distinguished from other participants' messages.
-- Basic in-memory chat history is sent to users when they connect.
-
-### Initial Yjs WebSocket authorization
-
-- A protected endpoint issues a short-lived, room-specific Yjs ticket: `POST /rooms/{room_id}/yjs-ticket`.
-- Ticket claims include the authenticated user ID, room ID, purpose (`yjs`), and expiry.
-- The Yjs ASGI validation layer checks the ticket signature and expiry, verifies its purpose and room, and checks current room membership before forwarding the connection to `pycrdt`.
-- A non-member access test has returned **HTTP 403 Forbidden** from the ticket endpoint.
+Built with React, FastAPI, PostgreSQL, Monaco Editor, and Yjs, co.lab is designed to make remote pair programming and collaborative coding easier.
 
 ---
 
-## Tech stack
+## Table of Contents
 
-| Layer | Technologies |
+- [Features](#features)
+- [Tech Stack](#tech-stack)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Prerequisites](#prerequisites)
+- [Local Setup](#local-setup)
+- [Running co.lab](#running-colab)
+- [Testing Collaboration Using Two Windows](#testing-collaboration-using-two-windows)
+- [Testing Persistence](#testing-persistence)
+- [Testing Code Execution](#testing-code-execution)
+- [Security](#security)
+- [Future Improvements](#future-improvements)
+
+---
+
+## Features
+
+### 1. Real-Time Collaborative Code Editor
+- Monaco Editor integration for a familiar coding experience.
+- Real-time synchronization using Yjs and WebSockets.
+- CRDT-based synchronization to handle concurrent edits.
+- Live cursor and participant presence synchronization.
+- Multiple users can edit the same workspace simultaneously.
+
+### 2. Workspace and Room Management
+- Create named collaborative rooms.
+- Join existing rooms using room access.
+- View rooms you have created or saved.
+- Rename rooms locally.
+- Room owners can delete their rooms.
+- Participants can remove joined rooms from their saved list.
+- Room access is protected through authentication and authorization.
+
+### 3. Persistent Files and Workspace
+- PostgreSQL-backed persistence for editor content.
+- Workspace content can be restored when users return to a room.
+- Data remains available after restarting the backend, subject to the configured database and persistence implementation.
+
+### 4. Real-Time Chat
+- Room-based messaging.
+- Messages are synchronized between room participants.
+- Chat history is stored persistently in PostgreSQL.
+- Previous messages are restored when a user reopens a room.
+- Protected chat-history retrieval.
+
+### 5. Collaborative Whiteboard
+- Integrated whiteboard using tldraw.
+- Real-time synchronization through Yjs.
+- Multiple participants can collaborate on the same whiteboard.
+- Whiteboard state is persisted for later restoration.
+
+### 6. Authentication and Authorization
+- User registration and login.
+- JWT-based authentication.
+- Protected routes on the frontend.
+- Authenticated API access.
+- Room ownership and membership validation.
+
+### 7. Code Execution
+- Execute supported programming languages using Docker.
+- Currently supported languages:
+  - Python
+  - Java
+  - C
+  - C++
+- Execution is performed in isolated Docker containers with resource and permission restrictions.
+
+---
+
+## Tech Stack
+
+| Category | Technologies |
 |---|---|
-| Frontend | React, Vite, Tailwind CSS, React Router |
-| Code editor | Monaco Editor, `@monaco-editor/react` |
-| Collaboration | Yjs, `y-websocket`, `y-monaco`, `y-protocols` |
-| Whiteboard | Tldraw |
-| Icons | Lucide React |
+| Frontend | React, Vite, JavaScript |
+| Code Editor | Monaco Editor |
+| Real-Time Synchronization | Yjs, y-websocket, y-monaco |
+| Whiteboard | tldraw |
 | Backend | Python, FastAPI |
-| Database and ORM | PostgreSQL, SQLAlchemy |
-| Validation | Pydantic |
-| Authentication | JWT, `pwdlib` password hashing |
-| Yjs WebSocket server | `pycrdt`, ASGI adapter |
-| Real-time chat | FastAPI WebSockets |
+| Database | PostgreSQL |
+| ORM | SQLAlchemy |
+| Database Migrations | Alembic |
+| Authentication | JWT |
+| Communication | REST APIs, WebSockets |
+| Code Execution | Docker |
+| Version Control | Git, GitHub |
 
 ---
 
-## High-level architecture
+## Architecture
+
+co.lab uses a client-server architecture.
 
 ```text
-React + Vite frontend
-  ├── Authentication pages and dashboard
-  ├── Monaco Editor ── Yjs ── y-monaco
-  ├── Tldraw whiteboard ── Yjs shared records
-  └── Room chat WebSocket
-          │
-          ▼
-FastAPI backend
-  ├── User routes and JWT authentication
-  ├── Room routes and membership authorization
-  ├── Short-lived Yjs ticket endpoint
-  ├── Chat WebSocket authentication and authorization
-  └── Yjs ASGI validation layer
-          │
-          ├── PostgreSQL / SQLAlchemy
-          │     ├── Users
-          │     ├── Rooms
-          │     └── Room members
-          │
-          └── pycrdt WebSocket synchronization server
+                 USER 1                 USER 2
+                   |                      |
+                   v                      v
+            +-------------+        +-------------+
+            | React Client|        | React Client|
+            | Monaco      |        | Monaco      |
+            | Whiteboard  |        | Whiteboard  |
+            | Chat        |        | Chat        |
+            +------+------+        +------+------+
+                   |                      |
+                   +----------+-----------+
+                              |
+                 REST API / WebSocket
+                              |
+                              v
+                  +----------------------+
+                  |     FastAPI Server   |
+                  |                      |
+                  | Authentication      |
+                  | Room Management     |
+                  | Yjs WebSocket Server|
+                  | Chat                 |
+                  | Code Execution      |
+                  +----------+-----------+
+                             |
+                             v
+                    +------------------+
+                    |   PostgreSQL     |
+                    |                  |
+                    | Users            |
+                    | Rooms            |
+                    | Persistent Files |
+                    | Chat History     |
+                    +------------------+
 ```
+
+### Real-Time Synchronization
+
+Yjs provides CRDT-based synchronization. Changes made by one participant are propagated to other connected participants through WebSockets.
+
+### Persistence
+
+PostgreSQL stores application data, including workspace content and chat history. This allows users to restore their workspace and previous conversations after reconnecting.
 
 ---
 
-## Project structure
-
-The following is a high-level view of the current application structure. Some supporting files are omitted for readability.
+## Project Structure
 
 ```text
 co.lab/
+│
 ├── Backend/
 │   ├── app/
-│   │   ├── user/
-│   │   │   ├── controller.py
-│   │   │   ├── dtos.py
+│   │   ├── chat/
+│   │   │   ├── manager.py
 │   │   │   ├── models.py
 │   │   │   └── router.py
+│   │   │
+│   │   ├── execution/
+│   │   │   └── router.py
+│   │   │
 │   │   ├── rooms/
 │   │   │   ├── controller.py
 │   │   │   ├── dtos.py
 │   │   │   ├── models.py
 │   │   │   └── router.py
-│   │   ├── chat/
-│   │   │   ├── manager.py
+│   │   │
+│   │   ├── routes/
+│   │   │   └── auth.py
+│   │   │
+│   │   ├── services/
+│   │   │
+│   │   ├── user/
+│   │   │   ├── controller.py
+│   │   │   ├── dtos.py
+│   │   │   ├── models.py
 │   │   │   └── router.py
+│   │   │
+│   │   ├── utils/
+│   │   │   ├── constant.py
+│   │   │   ├── db.py
+│   │   │   ├── helpers.py
+│   │   │   ├── mail.py
+│   │   │   └── setting.py
+│   │   │
 │   │   ├── websockets/
+│   │   │   ├── models.py
+│   │   │   ├── room_validation.py
 │   │   │   ├── server.py
-│   │   │   └── room_validation.py
-│   │   └── utils/
-│   │       ├── db.py
-│   │       ├── helpers.py
-│   │       └── setting.py
-│   ├── main.py
-│   ├── requirements.txt
-│   └── .env                 # create locally; do not commit
+│   │   │   └── ystore.py
+│   │   │
+│   │   └── main.py
+│   │
+│   └── requirements.txt
 │
-└── Frontend/
-    ├── src/
-    │   ├── app/
-    │   │   ├── App.jsx
-    │   │   └── App.css
-    │   ├── components/
-    │   │   └── ProtectedRoute.jsx
-    │   ├── context/
-    │   │   └── AuthContext.jsx
-    │   ├── pages/
-    │   │   ├── Landing.jsx
-    │   │   ├── SignIn.jsx
-    │   │   └── SignUp.jsx
-    │   ├── services/
-    │   │   └── auth.js
-    │   ├── AppRoutes.jsx
-    │   └── main.jsx
-    ├── package.json
-    └── .env                 # create locally; do not commit
+├── Frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── app/
+│   │   │   ├── App.css
+│   │   │   └── App.jsx
+│   │   │
+│   │   ├── components/
+│   │   │   └── ProtectedRoute.jsx
+│   │   │
+│   │   ├── context/
+│   │   │   └── AuthContext.jsx
+│   │   │
+│   │   ├── pages/
+│   │   │   ├── Landing.jsx
+│   │   │   ├── LandingFeatures.css
+│   │   │   ├── SignIn.jsx
+│   │   │   └── SignUp.jsx
+│   │   │
+│   │   ├── services/
+│   │   │   └── auth.js
+│   │   │
+│   │   ├── AppRoutes.jsx
+│   │   └── main.jsx
+│   │
+│   ├── package.json
+│   ├── package-lock.json
+│   └── vite.config.js
+│
+├── migrations/
+│   ├── versions/
+│   ├── env.py
+│   └── script.py.mako
+│
+├── alembic.ini
+├── .gitignore
+├── README.md
+└── TIL.md
 ```
 
 ---
 
-## Local development setup
+## Prerequisites
 
-### Prerequisites
+Install the following before running the project:
 
-- Python with a version supported by the project's backend dependencies.
-- Node.js and npm.
-- PostgreSQL.
-- A PostgreSQL database for the application.
+1. **Python 3.12 recommended**
+2. **Node.js and npm**
+3. **PostgreSQL**
+4. **Docker Desktop** — required for code execution.
+5. **Git**
+
+Verify your installations:
+
+```bash
+python --version
+node --version
+npm --version
+psql --version
+docker --version
+```
+
+Make sure Docker Desktop is running before testing code execution.
+
+---
+
+## Local Setup
 
 ### 1. Clone the repository
 
 ```bash
 git clone https://github.com/kshitizSrivastava05/Real-Time-Collaborative-Code-Editor.git
+
 cd Real-Time-Collaborative-Code-Editor
 ```
 
-### 2. Configure the backend
+### 2. Backend Setup
 
-Open a terminal in the `Backend` directory.
+Open a terminal and navigate to the Backend directory:
 
-Create and activate a virtual environment (Windows PowerShell):
+```bash
+cd Backend
+```
+
+Create a virtual environment:
+
+```bash
+python -m venv .venv
+```
+
+Activate it on Windows PowerShell:
 
 ```powershell
-py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-Install the backend dependencies:
+Install the dependencies:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-Create `Backend/.env` and configure the values used by the backend settings:
+### 3. Configure Environment Variables
+
+Create a `.env` file inside the `Backend` directory.
+
+Add your PostgreSQL connection string using the variable expected by the backend settings:
 
 ```env
-DB_CONNECTION=postgresql+psycopg://USERNAME:PASSWORD@HOST:5432/DATABASE_NAME
-SECRET_KEY=REPLACE_WITH_A_LONG_RANDOM_SECRET
-ALGORITHM=HS256
-EXP_TIME=30
+DB_CONNECTION=postgresql+psycopg://USERNAME:PASSWORD@localhost:5432/colab_db
 ```
 
-`EXP_TIME` is currently interpreted as **days** by the access-token creation code. Use a secure secret in local development and never commit real credentials or `.env` files.
+Replace the username, password, and database name with your local PostgreSQL credentials.
 
-Start the backend from the `Backend` directory:
+Create the database in PostgreSQL:
+
+```sql
+CREATE DATABASE colab_db;
+```
+
+Make sure the database connection string and PostgreSQL database are configured correctly before starting the backend.
+
+**Important:** Never commit your actual `.env` file or database credentials to GitHub.
+
+### 4. Database Migrations
+
+From the project root, activate the backend virtual environment if it is not already active.
+
+If the repository contains the required Alembic migration revisions, apply them with:
 
 ```bash
-fastapi dev main.py
+alembic upgrade head
 ```
 
-The API is expected at `http://127.0.0.1:8000`. Interactive API documentation is available at `http://127.0.0.1:8000/docs`.
+Run this from the project root, where `alembic.ini` is located.
 
-### 3. Configure the frontend
+### 5. Start the Backend
 
-Open another terminal in the `Frontend` directory.
+Navigate to the Backend directory:
+
+```bash
+cd Backend
+```
+
+Start FastAPI:
+
+```bash
+python -m uvicorn app.main:app --reload
+```
+
+The backend should be available at:
+
+```text
+http://127.0.0.1:8000
+```
+
+FastAPI interactive API documentation:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+Keep this terminal running.
+
+### 6. Frontend Setup
+
+Open a **new terminal** and navigate to the Frontend directory:
+
+```bash
+cd Frontend
+```
 
 Install dependencies:
 
@@ -226,11 +376,7 @@ Install dependencies:
 npm install
 ```
 
-Create `Frontend/.env`:
-
-```env
-VITE_API_BASE_URL=http://127.0.0.1:8000
-```
+Configure the frontend environment variables, if required by the existing frontend configuration. Use the API URL expected by the frontend code and point it to your local FastAPI server.
 
 Start the Vite development server:
 
@@ -238,72 +384,242 @@ Start the Vite development server:
 npm run dev
 ```
 
-Open the local URL printed by Vite (commonly `http://localhost:5173`).
+Open the local URL printed by Vite, usually:
+
+```text
+http://localhost:5173
+```
+
+You should now be able to access co.lab locally.
 
 ---
 
-## Current API routes
+## Running co.lab
 
-The following routes are present in the current application implementation:
+For normal development, keep these services running:
 
-| Method | Endpoint | Purpose |
+| Service | Command | Purpose |
 |---|---|---|
-| `POST` | `/user/register` | Register a user |
-| `POST` | `/user/login` | Authenticate and receive an access token |
-| `GET` | `/user/is_auth` | Validate the current access token |
-| `POST` | `/rooms/` | Create a room |
-| `GET` | `/rooms/created` | List rooms created by the current user |
-| `GET` | `/rooms/saved` | List rooms joined by the current user |
-| `POST` | `/rooms/{room_id}/join` | Join a room |
-| `POST` | `/rooms/{room_id}/yjs-ticket` | Issue a short-lived Yjs ticket after membership checks |
-| `DELETE` | `/rooms/{room_id}/saved` | Remove a joined room from Saved Rooms |
-| `GET` | `/rooms/{room_id}` | Retrieve room details |
-| `DELETE` | `/rooms/{room_id}` | Delete a room (owner only) |
-| WebSocket | `/ws/chat/{room_id}` | Room chat connection |
-| WebSocket | `/ws/{room_id}` | Yjs document synchronization connection (ticket required) |
+| PostgreSQL | Start PostgreSQL service | Persistent application data |
+| Docker Desktop | Start Docker Desktop | Code execution |
+| Backend | `python -m uvicorn app.main:app --reload` | API and WebSocket server |
+| Frontend | `npm run dev` | React application |
 
-Room-management endpoints that modify or list a user's rooms require bearer-token authentication. The room details endpoint is currently public; authorization for Yjs synchronization and chat is checked separately.
+Run the backend and frontend in separate terminals.
 
 ---
 
-## Current limitations and work in progress
+## Testing Collaboration Using Two Windows
 
-The following items are **not yet complete** and should not be considered production-ready:
+One of the most important features of co.lab is real-time collaboration.
 
-- **Yjs member test:** Owner access and non-member rejection have been exercised; successful synchronization for a separately authenticated joined member still needs explicit verification.
-- **Yjs persistence:** Collaborative document updates and whiteboard records are not yet confirmed to persist across backend restarts. The current `pycrdt` synchronization server is started with the FastAPI application and does not yet have a verified durable-storage integration.
-- **Chat persistence:** Chat history is currently held in the chat manager's in-memory store. It is lost when the backend process restarts.
-- **Live membership revocation:** The current Yjs ticket is checked during connection establishment. A policy for disconnecting an already-connected Yjs client when its membership is revoked still needs implementation and testing.
-- **WebSocket hardening:** Production Origin validation, rate limiting, connection limits, and operational monitoring still need attention.
-- **Code execution:** The frontend has a terminal/run interface, but a production-ready Docker-backed execution service with strict isolation and resource limits is not yet complete.
-- **Automated testing:** Comprehensive backend, frontend, authorization, and concurrency tests are still to be added.
-- **Deployment:** Production deployment, HTTPS/WSS configuration, secrets management, and database backups are pending.
-- **Database migrations:** A formal Alembic migration workflow is still to be configured and verified before making further schema changes.
+You can test it locally using two separate browser windows.
+
+### Step 1: Start the project
+
+Make sure PostgreSQL, Docker Desktop, FastAPI, and the React development server are running.
+
+### Step 2: Open the first browser window
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+Register or sign in with your first account.
+
+Create a new collaborative room.
+
+### Step 3: Open the second browser window
+
+Open an incognito/private browser window.
+
+Navigate to the same local frontend URL:
+
+```text
+http://localhost:5173
+```
+
+Register or sign in with a second account.
+
+Join the room created in the first window. Use the same room, not a newly created room.
+
+### Step 4: Test real-time editor synchronization
+
+- Type some code in the first window.
+- Check whether the changes appear in the second window.
+- Now type in the second window.
+- Verify that the first window receives the changes.
+- Move the cursor and make a selection to verify participant cursor synchronization.
+
+### Step 5: Test chat synchronization
+
+- Send a message from the first window.
+- Verify that it appears in the second window.
+- Reply from the second window.
+- Verify that the first window receives the reply.
+
+### Step 6: Test whiteboard synchronization
+
+- Draw something in the first window.
+- Check whether it appears in the second window.
+- Make another change from the second window.
+- Verify that both participants see the updated whiteboard.
+
+### Step 7: Test room participation
+
+- Verify that both participants appear in the room.
+- Check that each participant can access the shared workspace.
+- Verify room ownership and access restrictions using the two accounts.
+
+<details>
+<summary>Expected results</summary>
+
+| Test | Expected result |
+|---|---|
+| Editor synchronization | Changes appear in both windows |
+| Cursor synchronization | Remote participant cursor is visible |
+| Chat synchronization | Messages appear in both windows |
+| Whiteboard synchronization | Drawings update in both windows |
+| Participant presence | Both participants are visible |
+| Room authorization | Unauthorized users cannot access protected room resources |
+
+</details>
+
+**Why use an incognito window?**
+
+A normal and incognito window have separate browser storage sessions. This lets you test two different authenticated users on the same computer without their login sessions interfering with each other.
 
 ---
 
-## Roadmap
+## Testing Persistence
 
-1. Finish Yjs authorization testing for owners and joined members; test expired, malformed, and wrong-room tickets.
-2. Add a safe policy for revoking existing WebSocket sessions when room membership changes.
-3. Persist Yjs documents, file metadata, and whiteboard state.
-4. Persist chat messages in PostgreSQL and add paginated history.
-5. Finish isolated Docker-based code execution for Java, Python, C++, and C.
-6. Add automated tests for authentication, room permissions, WebSockets, concurrent editing, and execution.
-7. Configure Alembic migrations and prepare deployment with HTTPS/WSS, secrets, logging, and backups.
+Real-time synchronization and persistence are different things. A feature can synchronize between connected users without necessarily saving its data for future sessions.
+
+Use the following tests to verify persistence.
+
+### 1. Editor and Whiteboard Persistence
+
+1. Open a room.
+2. Add some code to the editor.
+3. Draw something on the whiteboard.
+4. Wait for the changes to be saved.
+5. Close the room.
+6. Reopen the same room.
+7. Verify that the editor content and whiteboard state are restored.
+
+### 2. Chat History Persistence
+
+1. Open a room.
+2. Send a few chat messages.
+3. Stop the FastAPI backend.
+4. Start the backend again.
+5. Reopen the same room.
+6. Open the chat panel.
+7. Verify that previous messages are still available.
+
+The protected chat-history endpoint is:
+
+```http
+GET /rooms/{room_id}/messages?limit=50
+```
+
+The endpoint requires the appropriate authentication and room access.
+
+### 3. Database Verification
+
+You can also inspect PostgreSQL directly to verify that chat records are stored:
+
+```sql
+SELECT * FROM chat_messages;
+```
+
+The database should contain the messages sent during your test.
 
 ---
 
-## Security notes
+## Testing Code Execution
 
-- Keep `.env`, database credentials, JWT secrets, and access tokens out of version control.
-- Use HTTPS and WSS in deployed environments.
-- Keep authorization checks on the backend; frontend route protection is not a substitute for server-side access control.
-- Treat Yjs tickets as temporary credentials. Avoid logging ticket query strings, and keep their lifetime short.
-- Do not expose the code execution service directly to untrusted users until container isolation and resource limits are implemented.
+Docker must be installed and running before testing this feature.
+
+1. Open a collaborative room.
+2. Write a program in the editor.
+3. Select the supported programming language.
+4. Execute the program.
+5. Verify the output in the execution panel.
+
+Supported languages:
+
+| Language | Extension |
+|---|---|
+| Python | `.py` |
+| Java | `.java` |
+| C | `.c` |
+| C++ | `.cpp` |
+
+Try simple programs first to verify that the execution environment is configured correctly.
 
 ---
 
-## License
+## Security
 
-No license has been specified yet. Add a `LICENSE` file before distributing the project under an open-source license.
+Security considerations implemented in the project include:
+
+- JWT-based authentication.
+- Protected frontend routes.
+- Authenticated backend endpoints.
+- Room ownership and membership validation.
+- Unauthorized room access rejection.
+- Docker-based code execution isolation.
+- Execution resource limits.
+- Disabled container network access.
+- Restricted container capabilities and permissions.
+
+**Note:** The Docker execution environment is designed for this project and local development. It should undergo additional security review and hardening before being exposed to untrusted users in a public production environment.
+
+---
+
+## Future Improvements
+
+Potential areas for further development:
+
+- Shared terminal synchronization across participants.
+- More advanced workspace and file management.
+- Improved collaboration and presence indicators.
+- Additional programming language support.
+- Enhanced execution feedback and debugging tools.
+- Production deployment and infrastructure hardening.
+- Automated testing and CI/CD integration.
+
+---
+
+## Learning Outcomes
+
+Developing co.lab involved working with several practical software engineering concepts:
+
+- Building a full-stack application using React and FastAPI.
+- Designing REST APIs and WebSocket communication.
+- Implementing JWT authentication and authorization.
+- Working with PostgreSQL and SQLAlchemy.
+- Understanding CRDTs and real-time collaboration using Yjs.
+- Integrating Monaco Editor and tldraw.
+- Implementing persistent application data.
+- Running code in Docker containers.
+- Debugging frontend-backend integration and synchronization issues.
+
+---
+
+## Author
+
+**Kshitiz Srivastava**
+
+B.Tech — Computer Science and Engineering (AI & ML)
+
+**GitHub:** [kshitizSrivastava05](https://github.com/kshitizSrivastava05)
+
+**Project Repository:** [Real-Time-Collaborative-Code-Editor](https://github.com/kshitizSrivastava05/Real-Time-Collaborative-Code-Editor)
+
+---
+
+*co.lab — A shared space for collaborative coding.*
