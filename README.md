@@ -32,7 +32,7 @@ Built with React, FastAPI, PostgreSQL, Monaco Editor, and Yjs, co.lab is designe
 ### Authentication
 | Sign In | Sign Up |
 |---|---|
-| ![Sign In](assets/screenshots/sign-in.png) | ![Sign Up](assets/screenshots/sign-up.png) |
+| ![Sign In](assets/screenshots/signin.png) | ![Sign Up](assets/screenshots/signup.png) |
 
 ### Workspace Dashboard
 ![Dashboard](assets/screenshots/dashboard.png)
