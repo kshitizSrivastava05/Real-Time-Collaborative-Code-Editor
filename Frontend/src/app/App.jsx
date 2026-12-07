@@ -991,9 +991,11 @@ function App() {
     setTerminalOutput((current) => current + text);
   };
 
-  const stopExecution = (closeSocket = true) => {
+  const stopExecution = (closeSocket = false) => {
     const socket = executionSocketRef.current;
 
+    // Stop is a room-wide action. Closing this participant's socket alone
+    // must never stop the shared process.
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "stop" }));
     }
@@ -1002,9 +1004,6 @@ function App() {
       socket.close();
       executionSocketRef.current = null;
     }
-
-    setIsRunning(false);
-    setExecutionStatus("stopped");
   };
 
   const handleRunCode = () => {
@@ -1014,6 +1013,12 @@ function App() {
     setTerminalOpen(true);
     setTerminalOutput("");
     setTerminalInput("");
+
+    if (!roomId) {
+      appendTerminalOutput("[Execution] Open a room before running code.\n");
+      setExecutionStatus("error");
+      return;
+    }
 
     if (!supportedLanguages.includes(language)) {
       appendTerminalOutput(
@@ -1040,7 +1045,6 @@ function App() {
     }
 
     const currentCode = editorRef.current?.getValue();
-
     if (!currentCode?.trim()) {
       appendTerminalOutput("There is no code to run.\n");
       setExecutionStatus("error");
@@ -1057,11 +1061,10 @@ function App() {
       return;
     }
 
+    // Replacing a local subscription must not send Stop: the process belongs
+    // to the room, not to this browser tab.
     const previousSocket = executionSocketRef.current;
     if (previousSocket) {
-      if (previousSocket.readyState === WebSocket.OPEN) {
-        previousSocket.send(JSON.stringify({ type: "stop" }));
-      }
       previousSocket.close();
       executionSocketRef.current = null;
     }
@@ -1069,7 +1072,7 @@ function App() {
     setIsRunning(true);
     setExecutionStatus("connecting");
     appendTerminalOutput(
-      `[co.lab] Starting ${getLanguageLabel(language)} program...\n`
+      `[co.lab] Connecting to shared ${getLanguageLabel(language)} execution...\n`
     );
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -1078,11 +1081,11 @@ function App() {
     executionSocketRef.current = socket;
 
     socket.onopen = () => {
-      setExecutionStatus("running");
       socket.send(
         JSON.stringify({
           type: "run",
           token: accessToken,
+          room_id: roomId,
           language,
           filename: activeFile.name,
           code: currentCode,
@@ -1093,7 +1096,6 @@ function App() {
 
     socket.onmessage = (event) => {
       let message;
-
       try {
         message = JSON.parse(event.data);
       } catch {
@@ -1101,13 +1103,33 @@ function App() {
         return;
       }
 
+      if (message.type === "attached") {
+        const active = ["starting", "running"].includes(message.status);
+        setIsRunning(active);
+        setExecutionStatus(
+          message.status === "running" ? "running" :
+          message.status === "starting" ? "connecting" :
+          message.status === "finished" ? "finished" :
+          message.status === "stopped" ? "stopped" :
+          message.status === "error" ? "error" : "connecting"
+        );
+        if (message.message) appendTerminalOutput(`[co.lab] ${message.message}\n`);
+        return;
+      }
+
       if (message.type === "started") {
         setExecutionStatus("running");
+        setIsRunning(true);
         return;
       }
 
       if (message.type === "output") {
         appendTerminalOutput(message.data || "");
+        return;
+      }
+
+      if (message.type === "status") {
+        if (message.message) appendTerminalOutput(`\n[co.lab] ${message.message}\n`);
         return;
       }
 
@@ -1121,7 +1143,6 @@ function App() {
       if (message.type === "stopped") {
         setExecutionStatus("stopped");
         setIsRunning(false);
-        executionSocketRef.current = null;
         return;
       }
 
@@ -1133,17 +1154,14 @@ function App() {
               : "") +
             "\n"
         );
-        setExecutionStatus(
-          message.exit_code === 0 ? "finished" : "error"
-        );
+        setExecutionStatus(message.exit_code === 0 ? "finished" : "error");
         setIsRunning(false);
-        executionSocketRef.current = null;
       }
     };
 
     socket.onerror = () => {
       appendTerminalOutput(
-        "\n[Connection error] Could not connect to the execution service. Check FastAPI and Docker.\n"
+        "\n[Connection error] Could not connect to the shared execution service. Check FastAPI and Docker.\n"
       );
       setExecutionStatus("error");
       setIsRunning(false);
@@ -1193,7 +1211,12 @@ function App() {
   };
 
   const handleTerminalClose = () => {
-    if (isRunning) stopExecution();
+    const socket = executionSocketRef.current;
+    if (socket) {
+      socket.close();
+      executionSocketRef.current = null;
+    }
+    setIsRunning(false);
     setTerminalOpen(false);
   };
 
