@@ -27,25 +27,24 @@ Built with React, FastAPI, PostgreSQL, Monaco Editor, and Yjs, co.lab is designe
 ## Screenshots
 
 ### Landing Page
-![Landing Page](assets/screenshots/landing-page.png)
+![Landing Page](assets/screenshots/Landing-Page.png)
 
-### Authentication
-| Sign In | Sign Up |
-|---|---|
-| ![Sign In](assets/screenshots/signin.png) | ![Sign Up](assets/screenshots/signup.png) |
-
-### Workspace Dashboard
-![Dashboard](assets/screenshots/dashboard.png)
+### Dashboard
+![Dashboard](assets/screenshots/Dashboard-1.png)
 
 ### Collaborative Editor
-![Collaborative Editor](assets/screenshots/collaborative-editor.png)
+![Collaborative Editor](assets/screenshots/Collaborative-editor.png)
 
 ### Real-Time Chat
-![Chat](assets/screenshots/realtime-chat.png)
+![Real-Time Chat](assets/screenshots/Realtime-Chat.png)
 
-### Collaborative Whiteboard
-![Whiteboard](assets/screenshots/whiteboard.png)
+### Whiteboard
+![Whiteboard](assets/screenshots/Whiteboard.png)
 
+### Authentication
+![Sign In](assets/screenshots/SignIn.png)
+
+![Sign Up](assets/screenshots/SignUp.png)
 ---
 
 ## Features
